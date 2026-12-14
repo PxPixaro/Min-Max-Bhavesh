@@ -1,0 +1,6 @@
+*.xlsx
+*.xls
+*.xlsm
+*.zip
+*.rar
+_test/

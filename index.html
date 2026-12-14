@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Min Max Portal</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Min Max Portal</h1>
+  <label class="button">zip / rar / Excel चुनें
+    <input id="files" type="file" multiple accept=".zip,.rar,.xlsx,.xlsm,.xls" hidden>
+  </label>
+  <label>ब्रांच
+    <select id="branch"><option value="HO">HO</option><option value="ABD">ABD</option><option value="MH">MH</option></select>
+  </label>
+  <label>ग्रुप <select id="group"></select></label>
+  <input id="search" type="search" placeholder="Product Code / Description खोजें">
+  <label><input id="onlyChanged" type="checkbox"> सिर्फ बदले हुए</label>
+  <span class="spacer"></span>
+  <select id="exportMode">
+    <option value="changed">सिर्फ बदले हुए पार्ट</option>
+    <option value="all">सारे पार्ट</option>
+  </select>
+  <button id="export" class="primary">Export</button>
+  <button id="clear">ब्रांच साफ़ करें</button>
+</header>
+<p id="counts"></p>
+<p id="message" role="status"></p>
+<main>
+  <table>
+    <thead>
+      <tr><th>Group</th><th>Product Code</th><th>Description</th><th>Unit</th><th>Issue</th><th>Stock</th><th id="minHead">Min</th><th id="maxHead">Max</th><th>STDPKG</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+</main>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
