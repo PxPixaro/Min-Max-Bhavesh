@@ -172,7 +172,9 @@ async function generate({ apiKey, model, blob, prompt, schema, onNote, tries = 2
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data } }] }],
-      generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema, ...config },
+      generationConfig: {
+        temperature: 0, maxOutputTokens: 8192, responseMimeType: 'application/json', responseSchema: schema, ...config,
+      },
     }),
   }, { onNote, label: model, tries });
   let result;
@@ -195,59 +197,12 @@ async function generate({ apiKey, model, blob, prompt, schema, onNote, tries = 2
   return JSON.parse(clean);
 }
 
-/* ---------- step 1: which group is this page? ---------- */
-
-const GROUP_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    group: { type: 'STRING' },
-    confidence: { type: 'NUMBER' },
-    readable: { type: 'BOOLEAN' },
-    issue: { type: 'STRING' },
-  },
-  required: ['group', 'readable'],
-};
-
-/** groups: [{ name, aliases: [] }] */
-export function groupPrompt(groups) {
-  const list = groups.map((g) => `- ${g.name}${g.aliases.length ? `  (also printed as: ${g.aliases.join(', ')})` : ''}`).join('\n');
-  return `This is a photo of one printed page of a stock report. The page may show a title or group name at the top, and the ItemGroup column repeats the group on every row.
-Decide which group the page belongs to. Valid groups:
-${list}
-
-Return JSON:
-- group: the group name exactly as written after "- " in the list above, or "" if none clearly matches.
-- confidence: 0 to 1.
-- readable: false when the photo is too blurry, dark, cut off, glared or tilted to read the printed text.
-- issue: a few words explaining why when readable is false or the group is unclear, else "".`;
-}
-
-export function matchGroup(answer, groups) {
-  const key = norm(answer);
-  if (!key) return null;
-  const exact = groups.find((g) => norm(g.name) === key || g.aliases.some((a) => norm(a) === key));
-  return exact ? exact.name : null;
-}
-
-export async function detectGroup({ apiKey, models, blob, groups, onNote }) {
-  const { model, value } = await withModels(models, (m) => generate({
-    apiKey, model: m, blob, prompt: groupPrompt(groups), schema: GROUP_SCHEMA, onNote,
-  }), onNote);
-  return {
-    model,
-    group: matchGroup(value.group, groups),
-    raw: String(value.group || ''),
-    confidence: Number(value.confidence) || 0,
-    readable: value.readable !== false,
-    issue: String(value.issue || ''),
-  };
-}
-
-/* ---------- step 2: read the hand-written changes ---------- */
+/* ---------- one call per photo: the page's group + the hand-written changes ---------- */
 
 const PAGE_SCHEMA = {
   type: 'OBJECT',
   properties: {
+    group: { type: 'STRING' },
     readable: { type: 'BOOLEAN' },
     issue: { type: 'STRING' },
     changes: {
@@ -268,34 +223,51 @@ const PAGE_SCHEMA = {
   required: ['readable', 'changes'],
 };
 
-export function buildPrompt(branch, group, rows) {
+export function matchGroup(answer, groups) {
+  const key = norm(answer);
+  if (!key) return null;
+  const exact = groups.find((g) => norm(g.name) === key || g.aliases.some((a) => norm(a) === key));
+  return exact ? exact.name : null;
+}
+
+/**
+ * The prompt asks only for ball-pen changes in the Min / Max columns. The page's part list is NOT sent:
+ * the app matches the printed codes itself, which keeps every request small and fast.
+ * groups: [{ name, aliases: [] }]. With `fixedGroup` the group question is skipped.
+ */
+export function pagePrompt(branch, groups, fixedGroup) {
   const suffix = branch === 'HO' ? '' : ` ${branch}`;
-  // Codes and numbers only: descriptions are not needed to match a row and make the request slower.
-  const list = rows.map((r) => `${r.code} | Min=${r.min} | Max=${r.max}`).join('\n');
-  return `You are reading a photo of a printed stock report page for the group "${group}". Columns: Product Code, Description, Unit, Issue, Stock, "Min${suffix}", "Max${suffix}", STDPKG.
-A person has changed some Min or Max numbers by hand with a ball pen: a printed number crossed out and a new number written, or a new number written next to or over it.
+  const where = fixedGroup
+    ? `The page belongs to the group "${fixedGroup}". Return group as "${fixedGroup}".`
+    : `Also decide which group the page belongs to. The group name may be printed at the top, and the ItemGroup column repeats it on each row. Valid groups:\n${
+      groups.map((g) => `- ${g.name}${g.aliases.length ? `  (also printed as: ${g.aliases.join(', ')})` : ''}`).join('\n')}\n`
+      + 'Return group exactly as written after "- " above, or "" if none clearly matches.';
+  return `This is a photo of one printed stock report page. Columns: Product Code, Description, Unit, Issue, Stock, "Min${suffix}", "Max${suffix}", STDPKG.
 
-Look only for HAND-WRITTEN ball-pen ink (blue, black or red pen strokes added on top of the print). Printed text is never a change. Do not copy or transcribe the printed table.
-Report ONLY the rows where hand-written ink changed the Min or Max value. Ignore printed numbers that were not touched, ticks, circles, underlines, stamps and other marks. If no row has hand-written changes, return an empty "changes" list.
-Set readable=false (and say why in issue) if the photo is too blurry, dark, cut off or tilted to read the rows reliably.
-For each changed row put in "changes":
-- code: the exact Product Code copied from the list below (match the printed code on that row to this list).
-- min: the final hand-written Min value, or null if Min was not changed.
-- max: the final hand-written Max value, or null if Max was not changed.
-- confidence: 0 to 1. Be strict: use less than 0.9 if any digit is unclear, the ink is smudged, the row alignment is uncertain, or you are not sure which column the number belongs to. Use 0.97 or more only when you are certain.
-- note: a few words about anything doubtful, otherwise an empty string.
+YOUR ONLY JOB: find numbers in the Min and Max columns that a person changed by hand with a ball pen (a printed number crossed out and a new one written, or a new number written over or next to it).
+Ignore everything else: printed text, every other column, ticks, circles, underlines, stamps. Do not transcribe the page. If nothing was changed by hand, return an empty "changes" list.
 
-Valid products for this group (code | printed Min | printed Max):
-${list}`;
+For each row whose Min or Max was changed by hand, add to "changes":
+- code: the printed Product Code of that row, copied exactly.
+- min: the new hand-written Min, or null if Min was not changed.
+- max: the new hand-written Max, or null if Max was not changed.
+- confidence: 0 to 1, strict. Below 0.9 if a digit is unclear, the ink is smudged, or you are unsure of the row or column. 0.97 or more only when certain.
+- note: a few words only if something is doubtful, otherwise "".
+
+${where}
+readable: false if the photo is too blurry, dark, cut off or tilted to read reliably.
+issue: a few words explaining when readable is false or the group is unclear, otherwise "".`;
 }
 
 /** Reads one page. `models` is the fallback chain; pass a single-item array to force one model. */
-export async function readPage({ apiKey, models, blob, branch, group, rows, onNote }) {
+export async function scanPage({ apiKey, models, blob, branch, groups = [], fixedGroup = '', onNote }) {
   const { model, value } = await withModels(models, (m) => generate({
-    apiKey, model: m, blob, prompt: buildPrompt(branch, group, rows), schema: PAGE_SCHEMA, onNote,
+    apiKey, model: m, blob, prompt: pagePrompt(branch, groups, fixedGroup), schema: PAGE_SCHEMA, onNote,
   }), onNote);
   return {
     model,
+    group: fixedGroup || matchGroup(value.group, groups),
+    raw: String(value.group || ''),
     readable: value.readable !== false,
     issue: String(value.issue || ''),
     items: Array.isArray(value.changes) ? value.changes : [],
@@ -310,21 +282,49 @@ const isQty = (v) => v === null || v === undefined || (typeof v === 'number' && 
  * `entries` is [{ image, items }] for the photos of ONE group; `rows` are that group's rows.
  * `auto` proposals are certain enough to apply straight away; everything else needs a human look.
  */
+// True when two normalised codes differ by at most one inserted, missing or changed character.
+function withinOne(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  if (i === a.length && i === b.length) return true;
+  if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1);
+  return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+}
+
 export function classify(entries, rows, threshold) {
   const byCode = new Map(rows.map((r, i) => [norm(r.code), i]));
+  // One handwriting slip (O for 0, a lost letter) still finds the part, but is always sent for a human check.
+  const nearest = (code) => {
+    const key = norm(code);
+    if (key.length < 3) return undefined;
+    let hit;
+    for (const [other, index] of byCode) {
+      if (withinOne(key, other)) {
+        if (hit !== undefined) return undefined;
+        hit = index;
+      }
+    }
+    return hit;
+  };
   const proposals = new Map();
   const unmatched = [];
   for (const { image, items } of entries) {
     for (const item of items) {
-      const index = byCode.get(norm(item.code || ''));
+      let index = byCode.get(norm(item.code || ''));
       const confidence = Math.max(0, Math.min(1, Number(item.confidence) || 0));
+      const guessed = index === undefined ? nearest(item.code || '') : undefined;
+      if (guessed !== undefined) index = guessed;
       if (index === undefined) {
         if (unmatched.some((u) => norm(u.rawCode) === norm(item.code || '') && u.min === (item.min ?? null) && u.max === (item.max ?? null))) continue;
         unmatched.push({ rawCode: String(item.code || ''), min: item.min ?? null, max: item.max ?? null, confidence, note: item.note || '', image });
         continue;
       }
       const prior = proposals.get(index);
-      const entry = { index, row: rows[index], min: item.min ?? null, max: item.max ?? null, confidence, note: item.note || '', image, flags: [] };
+      const entry = {
+        index, row: rows[index], min: item.min ?? null, max: item.max ?? null, confidence, note: item.note || '', image,
+        flags: guessed !== undefined ? [`Code read as "${String(item.code).trim()}", matched to ${rows[index].code}`] : [],
+      };
       if (prior) {
         const same = prior.min === entry.min && prior.max === entry.max;
         const best = entry.confidence > prior.confidence ? entry : prior;

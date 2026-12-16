@@ -4,7 +4,7 @@ import {
   state, bus, setValues, groupsOf, getSettings, setSettings, modelChain, opinionModel,
 } from './store.js';
 import {
-  compressImage, detectGroup, readPage, classify, needsSecondOpinion, agrees, listModels, pickModels, probeModels,
+  compressImage, scanPage, classify, needsSecondOpinion, agrees, listModels, pickModels, probeModels,
 } from './gemini.js';
 
 const $ = (id) => document.getElementById(id);
@@ -113,25 +113,19 @@ export function initScan({ toast, gotoData }) {
 
   async function readOne(photo, ctx, onNote) {
     const { settings, models, branch, groups, fixed } = ctx;
-    let group = photo.group || fixed;
-    if (!group) {
-      // Reading the group name needs far less detail, so a small copy is sent: much faster.
-      photo.small ||= await compressImage(photo.blob, 900, 0.7);
-      const d = await detectGroup({ apiKey: settings.geminiKey, models, blob: photo.small, groups, onNote });
-      photo.model = d.model;
-      if (!d.readable) { photo.status = 'unreadable'; photo.note = d.issue || 'The photo is not clear enough to read'; return; }
-      if (!d.group) {
-        photo.status = 'nogroup';
-        photo.note = d.raw ? `"${d.raw}" is not a group in the imported data` : (d.issue || 'Group name not found on this page');
-        return;
-      }
-      group = d.group;
-    }
-    photo.group = group;
-    const rows = state.rows[branch].filter((r) => r.group === group);
-    const page = await readPage({ apiKey: settings.geminiKey, models, blob: photo.blob, branch, group, rows, onNote });
+    const forced = photo.group || fixed;
+    // One call per photo: Gemini names the group and lists only the ball-pen changes.
+    const page = await scanPage({
+      apiKey: settings.geminiKey, models, blob: photo.blob, branch, groups, fixedGroup: forced, onNote,
+    });
     photo.model = page.model;
     if (!page.readable) { photo.status = 'unreadable'; photo.note = page.issue || 'The photo is not clear enough to read'; return; }
+    if (!page.group) {
+      photo.status = 'nogroup';
+      photo.note = page.raw ? `"${page.raw}" is not a group in the imported data` : (page.issue || 'Group name not found on this page');
+      return;
+    }
+    photo.group = page.group;
     photo.items = page.items;
     photo.status = 'ok';
     photo.note = '';
@@ -160,8 +154,8 @@ export function initScan({ toast, gotoData }) {
           if (photos[image].model === second) continue;
           try {
             onNote?.(`Double-checking photo ${image + 1} with ${second}…`);
-            const page = await readPage({
-              apiKey: settings.geminiKey, models: [second], blob: photos[image].blob, branch, group, rows, onNote,
+            const page = await scanPage({
+              apiKey: settings.geminiKey, models: [second], blob: photos[image].blob, branch, fixedGroup: group, onNote,
             });
             opinions.set(image, page.items);
           } catch { /* keep the doubtful ones for the human check */ }
