@@ -120,9 +120,9 @@
     <label>API key <input id="setKey" type="password" autocomplete="off" placeholder="Paste your free Gemini API key"></label>
     <label>Primary model <input id="setModel" list="models" placeholder="Leave empty to pick automatically"></label>
     <label>Secondary model (used if the primary fails) <input id="setModel2" list="models" placeholder="Optional"></label>
-    <label>Backup model (used if both fail) <input id="setModel3" list="models" placeholder="Optional"></label>
+    <label>Backup models (used one by one if the others fail, separate with commas) <input id="setModel3" placeholder="Optional, e.g. model-a, model-b, model-c"></label>
     <datalist id="models"></datalist>
-    <div class="row"><button type="button" id="listModels" class="btn small">Show models my key can use</button><button type="button" id="autoModels" class="btn small">Pick newest 3 automatically</button><span id="modelMsg" class="hint"></span></div>
+    <div class="row"><button type="button" id="listModels" class="btn small">Show models my key can use</button><button type="button" id="autoModels" class="btn small">Pick newest models automatically</button><span id="modelMsg" class="hint"></span></div>
     <label class="inline"><input id="setCross" type="checkbox"> Double-check doubtful changes with the secondary model (uses more free quota)</label>
     <label>Apply automatically when confidence is at least
       <select id="setThreshold"><option value="0.9">90%</option><option value="0.95">95%</option><option value="0.98">98%</option><option value="1.01">Never (review everything)</option></select>

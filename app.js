@@ -343,9 +343,9 @@ $('autoModels').addEventListener('click', async () => {
   if (!key) { $('modelMsg').textContent = 'Paste the API key first.'; return; }
   $('modelMsg').textContent = 'Checking…';
   try {
-    const picked = pickModels(await listModels(key));
+    const picked = pickModels(await listModels(key), 6);
     if (!picked.length) { $('modelMsg').textContent = 'No usable models found for this key.'; return; }
-    [$('setModel').value, $('setModel2').value, $('setModel3').value] = [picked[0] || '', picked[1] || '', picked[2] || ''];
+    [$('setModel').value, $('setModel2').value, $('setModel3').value] = [picked[0] || '', picked[1] || '', picked.slice(2).join(', ')];
     $('modelMsg').textContent = `Picked: ${picked.join(', ')}. Change them if you like.`;
   } catch (error) {
     $('modelMsg').textContent = `Key problem: ${error.message}`;

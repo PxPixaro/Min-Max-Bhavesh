@@ -187,9 +187,9 @@ export function initScan({ toast, gotoData }) {
     // Ask Google which models this key can use now, and save the newest three.
     const refreshModels = async () => {
       onNote('Finding the models your key can use…');
-      const picked = pickModels(await listModels(settings.geminiKey));
+      const picked = pickModels(await listModels(settings.geminiKey), 6);
       if (!picked.length) throw Object.assign(new Error('This key has no usable Gemini models'), { fatal: true });
-      setSettings({ model: picked[0], modelSecondary: picked[1] || '', modelBackup: picked[2] || '' });
+      setSettings({ model: picked[0], modelSecondary: picked[1] || '', modelBackup: picked.slice(2).join(', ') });
       settings = getSettings();
       toast(`Using models: ${picked.join(', ')}`);
     };

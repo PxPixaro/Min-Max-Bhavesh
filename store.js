@@ -145,7 +145,9 @@ const DEFAULTS = {
   geminiKey: '', model: '', modelSecondary: '', modelBackup: '',
   crossCheck: false, threshold: 0.95, sheetUrl: '', sheetToken: '',
 };
-export const modelChain = (s = getSettings()) => [...new Set([s.model, s.modelSecondary, s.modelBackup].map((m) => (m || '').trim()).filter(Boolean))];
+// The backup box may hold several models separated by commas; they are tried in order.
+export const modelChain = (s = getSettings()) => [...new Set([s.model, s.modelSecondary, s.modelBackup]
+  .flatMap((m) => String(m || '').split(/[,\n;]+/)).map((m) => m.trim()).filter(Boolean))];
 export function getSettings() {
   try {
     return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS)) };
