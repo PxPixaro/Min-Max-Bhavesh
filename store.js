@@ -141,7 +141,8 @@ export function removeGroup(branch, group) {
 // Settings live apart from the data so deleting data never wipes API keys.
 const SETTINGS = 'minmax-portal-settings';
 const DEFAULTS = {
-  geminiKey: '', model: 'gemini-2.5-flash', modelSecondary: 'gemini-2.5-pro', modelBackup: 'gemini-2.5-flash-lite',
+  // Empty models are filled from the key's own model list on the first scan.
+  geminiKey: '', model: '', modelSecondary: '', modelBackup: '',
   crossCheck: false, threshold: 0.95, sheetUrl: '', sheetToken: '',
 };
 export const modelChain = (s = getSettings()) => [...new Set([s.model, s.modelSecondary, s.modelBackup].map((m) => (m || '').trim()).filter(Boolean))];

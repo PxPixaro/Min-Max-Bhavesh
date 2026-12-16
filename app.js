@@ -315,7 +315,7 @@ $('settingsBtn').addEventListener('click', () => {
 function saveSettings() {
   setSettings({
     geminiKey: $('setKey').value.trim(),
-    model: $('setModel').value.trim() || 'gemini-2.5-flash',
+    model: $('setModel').value.trim(),
     modelSecondary: $('setModel2').value.trim(),
     modelBackup: $('setModel3').value.trim(),
     crossCheck: $('setCross').checked,

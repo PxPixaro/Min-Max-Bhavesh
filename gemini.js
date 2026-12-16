@@ -52,18 +52,24 @@ async function call(url, apiKey, init, { tries = 2, onNote } = {}) {
 }
 
 /** Runs `run(model)` on each model in turn until one works. Resolves { model, value }. */
+const GONE = /no longer available|not found|not supported|deprecated|is not a valid model/i;
+
 export async function withModels(models, run, onNote) {
-  let last = new Error('No model is set. Add one in Settings.');
+  if (!models.length) throw Object.assign(new Error('No model is set. Add one in Settings.'), { unavailable: true });
+  const failures = [];
   for (const model of models) {
     try {
       return { model, value: await run(model) };
     } catch (error) {
-      last = error;
       if (error.fatal) throw error;
-      onNote?.(`${model} failed (${error.message}), trying the next model…`);
+      failures.push({ model, error });
+      onNote?.(`${model} failed, trying the next model…`);
     }
   }
-  throw last;
+  // `unavailable` means every model was refused as gone or unknown, so a fresh model list can fix it.
+  throw Object.assign(new Error(failures.map((f) => `${f.model}: ${f.error.message}`).join(' | ')), {
+    unavailable: failures.every((f) => f.error.status === 404 || GONE.test(f.error.message)),
+  });
 }
 
 export async function listModels(apiKey) {

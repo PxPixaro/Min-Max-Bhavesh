@@ -118,10 +118,10 @@
     <h2>Settings</h2>
     <h3>Photo scan (Gemini)</h3>
     <label>API key <input id="setKey" type="password" autocomplete="off" placeholder="Paste your free Gemini API key"></label>
-    <label>Primary model <input id="setModel" list="models" placeholder="gemini-2.5-flash"></label>
-    <label>Secondary model (used if the primary fails) <input id="setModel2" list="models" placeholder="gemini-2.5-pro"></label>
-    <label>Backup model (used if both fail) <input id="setModel3" list="models" placeholder="gemini-2.5-flash-lite"></label>
-    <datalist id="models"><option value="gemini-2.5-flash"><option value="gemini-2.5-pro"><option value="gemini-2.5-flash-lite"></datalist>
+    <label>Primary model <input id="setModel" list="models" placeholder="Leave empty to pick automatically"></label>
+    <label>Secondary model (used if the primary fails) <input id="setModel2" list="models" placeholder="Optional"></label>
+    <label>Backup model (used if both fail) <input id="setModel3" list="models" placeholder="Optional"></label>
+    <datalist id="models"></datalist>
     <div class="row"><button type="button" id="listModels" class="btn small">Show models my key can use</button><button type="button" id="autoModels" class="btn small">Pick newest 3 automatically</button><span id="modelMsg" class="hint"></span></div>
     <label class="inline"><input id="setCross" type="checkbox"> Double-check doubtful changes with the secondary model (uses more free quota)</label>
     <label>Apply automatically when confidence is at least

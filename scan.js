@@ -1,10 +1,10 @@
 // Scan screen: collect photos one by one, find each page's group, read the pen changes,
 // apply the sure ones and ask for a human look at the rest.
 import {
-  state, bus, setValues, groupsOf, getSettings, modelChain,
+  state, bus, setValues, groupsOf, getSettings, setSettings, modelChain,
 } from './store.js';
 import {
-  compressImage, detectGroup, readPage, classify, needsSecondOpinion, agrees,
+  compressImage, detectGroup, readPage, classify, needsSecondOpinion, agrees, listModels, pickModels,
 } from './gemini.js';
 
 const $ = (id) => document.getElementById(id);
@@ -173,23 +173,49 @@ export function initScan({ toast, gotoData }) {
   }
 
   async function run(indices) {
-    const settings = getSettings();
+    let settings = getSettings();
     fail('');
     if (!settings.geminiKey) { fail('Add your Gemini API key in Settings (gear icon) first.'); return; }
-    const models = modelChain(settings);
-    if (!models.length) { fail('Add at least one Gemini model in Settings.'); return; }
     const branch = branchEl.value;
     if (!session || session.branch !== branch) session = { branch, autoCount: 0, pending: [], seq: 0, groups: new Set() };
-    const ctx = { settings, models, branch, groups: groupInfo(branch), fixed: groupEl.value };
     busy = true;
     refreshButtons();
     let fatal = '';
     let step = 0;
     const onNote = (t) => setProgress(step, indices.length, t);
+
+    // Ask Google which models this key can use now, and save the newest three.
+    const refreshModels = async () => {
+      onNote('Finding the models your key can use…');
+      const picked = pickModels(await listModels(settings.geminiKey));
+      if (!picked.length) throw Object.assign(new Error('This key has no usable Gemini models'), { fatal: true });
+      setSettings({ model: picked[0], modelSecondary: picked[1] || '', modelBackup: picked[2] || '' });
+      settings = getSettings();
+      toast(`Using models: ${picked.join(', ')}`);
+    };
+    try {
+      if (!modelChain(settings).length) await refreshModels();
+    } catch (error) {
+      busy = false;
+      refreshButtons();
+      fail(`Could not list models: ${error.message}`);
+      return;
+    }
+    const ctx = { settings, models: modelChain(settings), branch, groups: groupInfo(branch), fixed: groupEl.value };
+    let refreshed = false;
     for (const i of indices) {
       setProgress(step, indices.length, `Reading photo ${i + 1} (${step + 1} of ${indices.length})…`);
       try {
-        await readOne(photos[i], ctx, onNote);
+        try {
+          await readOne(photos[i], ctx, onNote);
+        } catch (error) {
+          if (!error.unavailable || refreshed) throw error;
+          refreshed = true;
+          await refreshModels();
+          ctx.settings = settings;
+          ctx.models = modelChain(settings);
+          await readOne(photos[i], ctx, onNote);
+        }
       } catch (error) {
         photos[i].status = 'error';
         photos[i].note = error.message;
