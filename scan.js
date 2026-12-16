@@ -103,6 +103,7 @@ export function initScan({ toast, gotoData }) {
     $('scanProgress').querySelector('i').style.width = `${Math.round((done / Math.max(total, 1)) * 100)}%`;
     tickText = text;
     paintTick();
+    if (!$('autocam').hidden) $('camStatus').textContent = text;
   }
   function fail(text) {
     $('scanError').hidden = !text;
@@ -376,6 +377,160 @@ export function initScan({ toast, gotoData }) {
     gotoData(branch, groups.length === 1 ? groups[0] : '');
     toast('Scan finished');
   });
+
+  /* ----- auto camera: hold the phone still over a page for 2 seconds and it takes the photo ----- */
+
+  const HOLD_MS = 2000;
+  const STEP_MS = 120;
+  const GRID_W = 64;
+  const GRID_H = 48;
+  let cam = null; // { stream, timer, live }
+  let readChain = Promise.resolve();
+  let audio = null;
+
+  function beep() {
+    try {
+      audio ||= new (window.AudioContext || window.webkitAudioContext)();
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      osc.frequency.value = 880;
+      gain.gain.value = 0.15;
+      osc.connect(gain);
+      gain.connect(audio.destination);
+      osc.start();
+      osc.stop(audio.currentTime + 0.09);
+    } catch { /* sound is optional */ }
+    navigator.vibrate?.(60);
+  }
+
+  async function startCam() {
+    fail('');
+    if (cam) return;
+    if (!getSettings().geminiKey) { fail('Add your Gemini API key in Settings (gear icon) first.'); return; }
+    if (!groupsOf(branchEl.value).length) { fail(`Import ${branchEl.value} files on the Data tab first.`); return; }
+    if (!navigator.mediaDevices?.getUserMedia) { fail('This browser cannot open the camera here. Use "Take photo" instead.'); return; }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
+      });
+    } catch (error) {
+      fail(`Camera is not allowed or not available (${error.message}). Allow the camera for this site, or use "Take photo".`);
+      return;
+    }
+    try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch { /* not every phone supports it */ }
+    const video = $('camVideo');
+    video.srcObject = stream;
+    await video.play();
+    $('autocam').hidden = false;
+    document.body.style.overflow = 'hidden';
+    $('camCount').textContent = '0 captured';
+    $('camStatus').textContent = '';
+
+    const small = document.createElement('canvas');
+    small.width = GRID_W;
+    small.height = GRID_H;
+    const sctx = small.getContext('2d', { willReadFrequently: true });
+    const n = GRID_W * GRID_H;
+    let prev = null;
+    let held = 0;
+    let needMove = false; // after a photo, wait until the phone moves before arming the next one
+    let shooting = false;
+    let captured = 0;
+    let lastShot = null; // what the camera saw when the last photo was taken
+    cam = { stream, timer: null, live: () => $('camLive').checked, capture: null };
+
+    const capture = async () => {
+      shooting = true;
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext('2d').drawImage(video, 0, 0);
+        const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.9));
+        $('camFlash').classList.remove('go');
+        void $('camFlash').offsetWidth;
+        $('camFlash').classList.add('go');
+        beep();
+        await addFiles([blob]);
+        captured += 1;
+        $('camCount').textContent = `${captured} captured`;
+        needMove = true;
+        held = 0;
+        lastShot = prev;
+        if (cam?.live()) {
+          const index = photos.length - 1;
+          // Pages are read one after another in the background while the next one is being shown.
+          readChain = readChain.then(() => run([index])).catch(() => {});
+        }
+      } finally {
+        shooting = false;
+      }
+    };
+    cam.capture = capture;
+
+    cam.timer = setInterval(() => {
+      if (shooting || video.readyState < 2) return;
+      sctx.drawImage(video, 0, 0, GRID_W, GRID_H);
+      const px = sctx.getImageData(0, 0, GRID_W, GRID_H).data;
+      const gray = new Float32Array(n);
+      let sum = 0;
+      let sum2 = 0;
+      for (let i = 0; i < n; i++) {
+        const v = px[4 * i] * 0.3 + px[4 * i + 1] * 0.59 + px[4 * i + 2] * 0.11;
+        gray[i] = v;
+        sum += v;
+        sum2 += v * v;
+      }
+      const mean = sum / n;
+      const spread = Math.sqrt(Math.max(0, sum2 / n - mean * mean));
+      let diff = 100;
+      if (prev) {
+        diff = 0;
+        for (let i = 0; i < n; i++) diff += Math.abs(gray[i] - prev[i]);
+        diff /= n;
+      }
+      prev = gray;
+      const still = diff < 5;
+      // Not a dark or blank view. Dense print on white paper averages out to a fairly low spread, so keep this loose.
+      const looksLikePage = spread > 7 && mean > 30;
+      if (needMove) {
+        // Armed again once the phone moves, or the view no longer looks like the page that was just saved.
+        let away = 0;
+        if (lastShot) {
+          for (let i = 0; i < n; i++) away += Math.abs(gray[i] - lastShot[i]);
+          away /= n;
+        }
+        if (diff > 7 || away > 6) { needMove = false; held = 0; }
+        $('camHint').textContent = needMove ? 'Saved. Move to the next page' : 'Hold still over the page';
+        $('camHold').style.width = '0%';
+        return;
+      }
+      held = still && looksLikePage ? held + STEP_MS : 0;
+      $('camHold').style.width = `${Math.min(100, (held / HOLD_MS) * 100)}%`;
+      $('camHint').textContent = !looksLikePage ? 'Point the camera at the page' : still ? 'Hold steady…' : 'Hold still over the page';
+      if (held >= HOLD_MS) capture();
+    }, STEP_MS);
+  }
+
+  async function stopCam() {
+    if (!cam) return;
+    const { stream, timer, live } = cam;
+    clearInterval(timer);
+    stream.getTracks().forEach((t) => t.stop());
+    $('camVideo').srcObject = null;
+    $('autocam').hidden = true;
+    document.body.style.overflow = '';
+    const wasLive = live();
+    cam = null;
+    if (wasLive) await readChain;
+    drawTray();
+    if (session) drawResult();
+  }
+
+  $('autoCamBtn').addEventListener('click', startCam);
+  $('camStop').addEventListener('click', stopCam);
+  $('camShot').addEventListener('click', () => { if (cam?.capture) cam.capture(); });
 
   window.__scan = { addFiles, get photos() { return photos; }, get session() { return session; } };
   fillGroups();

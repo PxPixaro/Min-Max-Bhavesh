@@ -67,6 +67,7 @@
       <h2><b>2</b> Add photos, one by one</h2>
       <p class="hint">Take one photo per printed page. With "Auto-detect" the app reads the group name from each page, so photos of different groups can be mixed. Add all pages, then press Done.</p>
       <div class="row">
+        <button type="button" id="autoCamBtn" class="btn primary big">Auto camera</button>
         <label class="btn gold big">Take photo<input id="camInput" type="file" accept="image/*" capture="environment" hidden></label>
         <label class="btn big">Upload photos<input id="picInput" type="file" accept="image/*" multiple hidden></label>
       </div>
@@ -139,6 +140,21 @@
     <div class="row end"><button id="closeSettings" class="btn primary" value="close">Save</button></div>
   </form>
 </dialog>
+
+<div id="autocam" class="autocam" hidden>
+  <video id="camVideo" playsinline muted autoplay></video>
+  <div id="camFlash" class="cam-flash"></div>
+  <div class="cam-top">
+    <b id="camCount">0 captured</b>
+    <label class="check"><input id="camLive" type="checkbox" checked> Read pages while capturing</label>
+  </div>
+  <div class="cam-bottom">
+    <p id="camHint">Point the camera at the page</p>
+    <div class="bar"><i id="camHold"></i></div>
+    <p id="camStatus" class="hint"></p>
+    <div class="row"><button type="button" id="camShot" class="btn">Capture now</button><button type="button" id="camStop" class="btn gold big">Stop · show results</button></div>
+  </div>
+</div>
 
 <dialog id="lightbox" class="modal wide"><form method="dialog"><img id="lightImg" alt="Scanned photo"><button class="btn primary" value="close">Close</button></form></dialog>
 <div id="toast" role="status"></div>

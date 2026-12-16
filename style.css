@@ -156,6 +156,18 @@ tbody tr.flash td { animation: flash 1.6s var(--ease) 2; }
 .sub { margin: 14px 0 6px; color: var(--gold); font-size: 14px; text-transform: uppercase; letter-spacing: .5px; }
 .glass-solid label.inline { display: flex; align-items: flex-start; gap: 8px; font-weight: 600; }
 .glass-solid label.inline input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--gold); flex: none; }
+.autocam { position: fixed; inset: 0; z-index: 100; background: #000; display: flex; flex-direction: column; justify-content: space-between; color: #fff; }
+.autocam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.cam-top, .cam-bottom { position: relative; z-index: 2; padding: 14px 16px; display: grid; gap: 8px; }
+.cam-top { grid-template-columns: 1fr auto; align-items: center; background: linear-gradient(180deg, rgba(0, 0, 0, .65), transparent); padding-top: calc(14px + env(safe-area-inset-top)); }
+.cam-bottom { background: linear-gradient(0deg, rgba(0, 0, 0, .75), transparent); padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+.cam-bottom p { margin: 0; text-align: center; font-weight: 700; font-size: 17px; }
+.cam-bottom .hint { font-size: 13px; font-weight: 500; min-height: 1.2em; }
+.cam-bottom .row { justify-content: center; }
+#camHold { transition: width .12s linear; }
+.cam-flash { position: absolute; inset: 0; z-index: 3; background: #fff; opacity: 0; pointer-events: none; }
+.cam-flash.go { animation: shutter .35s ease-out; }
+@keyframes shutter { 0% { opacity: .85; } 100% { opacity: 0; } }
 .mlist div { padding: 1px 0; }
 .plist { display: grid; gap: 8px; }
 .prow { display: flex; gap: 12px; align-items: center; background: rgba(255, 255, 255, .12); border: 1px solid var(--glass-line); border-radius: 12px; padding: 8px; }
