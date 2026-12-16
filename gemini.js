@@ -28,21 +28,31 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- HTTP with retry ---------- */
 
-async function call(url, apiKey, init, { tries = 2, onNote } = {}) {
+const short = (s) => String(s).replace(/\s+/g, ' ').slice(0, 110);
+
+async function call(url, apiKey, init, { tries = 2, onNote, label = '' } = {}) {
   let last;
   for (let attempt = 0; attempt < tries; attempt++) {
     const response = await fetch(url, { ...init, headers: { ...init?.headers, 'x-goog-api-key': apiKey } });
     if (response.ok) return response.json();
     let message = `${response.status}`;
-    try { message = (await response.json()).error?.message || message; } catch { /* keep status */ }
+    let retrySeconds = 0;
+    try {
+      const body = (await response.json()).error;
+      message = body?.message || message;
+      const info = (body?.details || []).find((d) => d.retryDelay);
+      retrySeconds = info ? parseFloat(info.retryDelay) || 0 : 0;
+    } catch { /* keep status */ }
     last = Object.assign(new Error(message), {
       status: response.status,
       // A bad key or no permission will fail on every model, so do not try the next one.
       fatal: response.status === 401 || response.status === 403 || (response.status === 400 && /api key/i.test(message)),
     });
     if (!last.fatal && [429, 500, 503].includes(response.status) && attempt < tries - 1) {
-      const seconds = 5 * (attempt + 1);
-      onNote?.(`Gemini is busy, waiting ${seconds}s…`);
+      // A long wait means this model's free quota is used up: move on to the next model instead.
+      const seconds = Math.max(3, Math.ceil(retrySeconds || 5));
+      if (seconds > 20) throw last;
+      onNote?.(`${label || 'Gemini'}: ${response.status === 429 ? 'rate limit' : 'busy'} (${short(message)}). Waiting ${seconds}s…`);
       await wait(seconds * 1000);
       continue;
     }
@@ -63,7 +73,7 @@ export async function withModels(models, run, onNote) {
     } catch (error) {
       if (error.fatal) throw error;
       failures.push({ model, error });
-      onNote?.(`${model} failed, trying the next model…`);
+      onNote?.(`${model} failed (${short(error.message)}). Trying the next model…`);
     }
   }
   // `unavailable` means every model was refused as gone or unknown, so a fresh model list can fix it.
@@ -106,7 +116,7 @@ async function generate({ apiKey, model, blob, prompt, schema, onNote }) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  }, { onNote });
+  }, { onNote, label: model });
   const text = (result.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
   if (!text) {
     throw new Error(result.promptFeedback?.blockReason ? `Blocked: ${result.promptFeedback.blockReason}` : 'The model returned nothing for this photo');
