@@ -218,6 +218,22 @@ $('export').addEventListener('click', () => {
   message(`Exported ${BRANCHES.map((b) => `${b}: ${counts[b]}`).join(', ')}`);
 });
 
+$('finishBtn').addEventListener('click', () => {
+  const total = BRANCHES.reduce((n, b) => n + state.rows[b].length, 0);
+  if (!total) { toast('There is no data to delete', true); return; }
+  const changed = BRANCHES.reduce((n, b) => n + changedCount(b), 0);
+  const sheet = getSettings().sheetUrl ? ' and from the Google Sheet' : '';
+  if (!window.confirm(`Work finished?\n\n${changed ? `The Excel with ${changed} changed parts will be downloaded first.\n` : ''}Then ALL data will be deleted from this app${sheet}. This cannot be undone.`)) return;
+  if (changed) {
+    const { wb } = buildExport(XLSX, state.rows, isChanged);
+    download(wb, `min max ${stamp()}.xlsx`);
+  }
+  deleteAll();
+  fillGroups();
+  renderData();
+  toast(sheet ? 'Deleted. The Google Sheet is cleared when it syncs.' : 'All data deleted');
+});
+
 /* ---------- activity ---------- */
 let actDay = todayKey(); // '' means all dates
 function renderActivity() {
