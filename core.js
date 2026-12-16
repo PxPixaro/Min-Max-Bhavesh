@@ -7,6 +7,14 @@ export const EXPORT_HEADERS = {
   MH: ['Branch', 'Code', 'Addon.F034', 'Addon.F035'],
 };
 
+const pad = (n) => String(n).padStart(2, '0');
+export const todayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const timeKey = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+export const shiftDay = (key, days) => {
+  const [y, m, d] = key.split('-').map(Number);
+  return todayKey(new Date(y, m - 1, d + days));
+};
+
 const hasWord = (name, word) => new RegExp(`(^|[^a-z])${word}([^a-z]|$)`, 'i').test(name);
 
 // "09-12-2026" -> HO, "09-12-2026ABD" / "09-12-2026 -mh" -> ABD / MH
@@ -26,6 +34,7 @@ export function qty(v) {
 }
 
 export const isChanged = (row) => row.min !== row.origMin || row.max !== row.origMax;
+export const badQty = (v) => v !== '' && !(Number(v) >= 0);
 
 export function parseWorkbook(XLSX, data, fileName) {
   const wb = XLSX.read(data, { type: 'array' });
@@ -84,11 +93,12 @@ export function parseWorkbook(XLSX, data, fileName) {
 }
 
 // One sheet per branch, in the layout of the "min max" template.
-export function buildExport(XLSX, data, onlyChanged) {
+// `keep(row)` decides which rows are exported.
+export function buildExport(XLSX, data, keep = () => true) {
   const wb = XLSX.utils.book_new();
   const counts = {};
   for (const branch of BRANCHES) {
-    const rows = (data[branch] || []).filter((r) => !onlyChanged || isChanged(r));
+    const rows = (data[branch] || []).filter(keep);
     counts[branch] = rows.length;
     const sheet = XLSX.utils.aoa_to_sheet([
       EXPORT_HEADERS[branch],

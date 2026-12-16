@@ -1,41 +1,137 @@
 <!doctype html>
-<html lang="hi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Min Max Portal</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b3d91">
+<title>Min Max Portal | Raj Group</title>
+<link rel="icon" href="assets/favicon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <h1>Min Max Portal</h1>
-  <label class="button">zip / rar / Excel चुनें
-    <input id="files" type="file" multiple accept=".zip,.rar,.xlsx,.xlsm,.xls" hidden>
-  </label>
-  <label>ब्रांच
-    <select id="branch"><option value="HO">HO</option><option value="ABD">ABD</option><option value="MH">MH</option></select>
-  </label>
-  <label>ग्रुप <select id="group"></select></label>
-  <input id="search" type="search" placeholder="Product Code / Description खोजें">
-  <label><input id="onlyChanged" type="checkbox"> सिर्फ बदले हुए</label>
-  <span class="spacer"></span>
-  <select id="exportMode">
-    <option value="changed">सिर्फ बदले हुए पार्ट</option>
-    <option value="all">सारे पार्ट</option>
-  </select>
-  <button id="export" class="primary">Export</button>
-  <button id="clear">ब्रांच साफ़ करें</button>
+<div class="bg" aria-hidden="true"></div>
+
+<header class="top glass">
+  <div class="brand">
+    <span class="logo"><img src="assets/logo.png" alt="Raj Group"></span>
+    <div class="brand-text"><h1>Min Max Portal</h1><p>Let's grow together</p></div>
+  </div>
+  <nav id="nav" aria-label="Main">
+    <button data-view="data" class="on"><svg viewBox="0 0 24 24"><path d="M3 5h18v3H3zM3 10.5h18v3H3zM3 16h18v3H3z"/></svg><span>Data</span></button>
+    <button data-view="scan"><svg viewBox="0 0 24 24"><path d="M9 4 7.5 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.5L15 4zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg><span>Scan</span></button>
+    <button data-view="activity"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-2.05-4.95L14 10h7V3l-2.64 2.64A8.96 8.96 0 0 0 12 3zm-1 5v5l4.2 2.5.8-1.4-3.5-2.1V8z"/></svg><span>Activity</span></button>
+  </nav>
+  <div class="right">
+    <button id="syncPill" class="pill off" title="Google Sheet backup"><i></i><span>Sheet backup off</span></button>
+    <button id="settingsBtn" class="icon-btn" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M19.4 13a7.7 7.7 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.7 7.7 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1L11 21h4l.4-2.9a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg></button>
+  </div>
 </header>
-<p id="counts"></p>
-<p id="message" role="status"></p>
+
 <main>
-  <table>
-    <thead>
-      <tr><th>Group</th><th>Product Code</th><th>Description</th><th>Unit</th><th>Issue</th><th>Stock</th><th id="minHead">Min</th><th id="maxHead">Max</th><th>STDPKG</th></tr>
-    </thead>
-    <tbody id="rows"></tbody>
-  </table>
+  <!-- DATA -->
+  <section id="view-data" class="view">
+    <div class="toolbar glass">
+      <label class="btn gold">Import zip / rar / Excel<input id="files" type="file" multiple accept=".zip,.rar,.xlsx,.xlsm,.xls" hidden></label>
+      <label class="field">Branch <select id="branch"><option value="HO">HO</option><option value="ABD">ABD</option><option value="MH">MH</option></select></label>
+      <label class="field">Group <select id="group"></select></label>
+      <input id="search" type="search" placeholder="Search code or description">
+      <label class="check"><input id="onlyChanged" type="checkbox"> Changed only</label>
+      <span class="spacer"></span>
+      <select id="exportMode"><option value="changed">Export changed parts</option><option value="all">Export all parts</option></select>
+      <button id="export" class="btn primary">Export</button>
+    </div>
+    <p id="counts" class="meta"></p>
+    <p id="message" class="meta" role="status"></p>
+    <div class="tablewrap" id="tablewrap">
+      <table>
+        <thead>
+          <tr><th class="c-group">Group</th><th>Product Code</th><th>Description</th><th class="c-unit">Unit</th><th class="c-issue">Issue</th><th class="c-stock">Stock</th><th id="minHead">Min</th><th id="maxHead">Max</th><th class="c-pack">STDPKG</th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div id="sentinel"></div>
+    </div>
+  </section>
+
+  <!-- SCAN -->
+  <section id="view-scan" class="view" hidden>
+    <div class="card glass">
+      <h2><b>1</b> Choose the group on the paper</h2>
+      <div class="row">
+        <label class="field">Branch <select id="scanBranch"><option value="HO">HO</option><option value="ABD">ABD</option><option value="MH">MH</option></select></label>
+        <label class="field grow">Group <select id="scanGroup"></select></label>
+      </div>
+      <p id="scanHint" class="hint"></p>
+
+      <h2><b>2</b> Add photos, one by one</h2>
+      <p class="hint">Take one photo per printed page. A group can have 10 or 20 pages, add them all, then press Done.</p>
+      <div class="row">
+        <label class="btn gold big">Take photo<input id="camInput" type="file" accept="image/*" capture="environment" hidden></label>
+        <label class="btn big">Upload photos<input id="picInput" type="file" accept="image/*" multiple hidden></label>
+      </div>
+      <div id="tray" class="tray"></div>
+
+      <h2><b>3</b> Done</h2>
+      <button id="scanDone" class="btn primary big" disabled>Done · Scan photos</button>
+      <div id="scanProgress" class="progress" hidden><div class="bar"><i></i></div><p></p></div>
+      <p id="scanError" class="error" hidden></p>
+    </div>
+
+    <div id="scanResult" class="card glass" hidden>
+      <h2>Scan result</h2>
+      <p id="scanSummary" class="summary"></p>
+      <div id="reviewList" class="review"></div>
+      <div class="row"><button id="scanFinish" class="btn primary big">Finish · show changes</button></div>
+    </div>
+  </section>
+
+  <!-- ACTIVITY -->
+  <section id="view-activity" class="view" hidden>
+    <div class="toolbar glass">
+      <label class="field">Date <input id="actDate" type="date"></label>
+      <button class="btn chip" data-day="0">Today</button>
+      <button class="btn chip" data-day="-1">Yesterday</button>
+      <button class="btn chip" data-day="all">All dates</button>
+      <span class="spacer"></span>
+      <button id="actExport" class="btn">Download these changes</button>
+      <button id="actDelete" class="btn danger">Delete this date</button>
+      <button id="actDeleteAll" class="btn danger">Delete everything</button>
+    </div>
+    <p id="actMessage" class="meta" role="status"></p>
+    <div class="card glass">
+      <h2>Files loaded</h2>
+      <div class="tablewrap short"><table id="loadsTable"></table></div>
+    </div>
+    <div class="card glass">
+      <h2>Changes made</h2>
+      <div class="tablewrap tall"><table id="changesTable"></table></div>
+    </div>
+  </section>
 </main>
+
+<dialog id="settings" class="modal">
+  <form method="dialog" class="glass-solid">
+    <h2>Settings</h2>
+    <h3>Photo scan (Gemini)</h3>
+    <label>API key <input id="setKey" type="password" autocomplete="off" placeholder="Paste your free Gemini API key"></label>
+    <label>Model <input id="setModel" list="models" placeholder="gemini-2.5-flash"></label>
+    <datalist id="models"><option value="gemini-2.5-flash"><option value="gemini-2.5-pro"><option value="gemini-2.5-flash-lite"><option value="gemini-3-flash-preview"></datalist>
+    <div class="row"><button type="button" id="listModels" class="btn small">Show models my key can use</button><span id="modelMsg" class="hint"></span></div>
+    <label>Apply automatically when confidence is at least
+      <select id="setThreshold"><option value="0.9">90%</option><option value="0.95">95%</option><option value="0.98">98%</option><option value="1.01">Never (review everything)</option></select>
+    </label>
+    <h3>Google Sheet backup</h3>
+    <label>Apps Script web app URL <input id="setUrl" placeholder="https://script.google.com/macros/s/.../exec"></label>
+    <label>Secret token <input id="setToken" type="password" autocomplete="off" placeholder="Same token you set in the script"></label>
+    <div class="row"><button type="button" id="testSheet" class="btn small">Test connection</button><button type="button" id="syncNow" class="btn small">Sync now</button><span id="sheetMsg" class="hint"></span></div>
+    <p class="hint">Keys are saved only in this browser. Settings are not deleted when you delete data.</p>
+    <div class="row end"><button id="closeSettings" class="btn primary" value="close">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="lightbox" class="modal wide"><form method="dialog"><img id="lightImg" alt="Scanned photo"><button class="btn primary" value="close">Close</button></form></dialog>
+<div id="toast" role="status"></div>
+
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script type="module" src="app.js"></script>

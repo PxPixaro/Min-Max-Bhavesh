@@ -1,20 +1,26 @@
 # Min Max Portal
 
-ब्राउज़र में चलने वाला टूल। फाइलें कहीं अपलोड नहीं होतीं — सब आपके कंप्यूटर पर ही पढ़ा जाता है।
+Browser tool for Raj Group. Files are read on your own device and are never uploaded to this repository.
 
-## इस्तेमाल
+## Daily use
+1. **Data** tab: `Import zip / rar / Excel` (HO, ABD and MH can be imported together). The branch comes from the file name: `09-12-2026` is HO, `09-12-2026 ABD` is ABD, `09-12-2026-MH` is MH.
+2. Click any row and it turns light green, so you always know which part you are filling. Changed Min/Max cells turn red.
+3. **Scan** tab (works best on a phone): pick the group, press `Take photo` once per printed page, then `Done`. Gemini reads the ball-pen changes. Sure ones are applied; the rest are shown for you to accept, edit or reject.
+4. **Export** makes an Excel with HO, ABD and MH sheets (`HO0000`, code, min, max).
+5. **Activity** tab: pick a date to see which files were loaded and what was changed. When the work is finished, delete that date or everything.
 
-1. `zip / rar / Excel चुनें` से एक या तीनों फाइलें एक साथ दें।
-2. ब्रांच फाइल के नाम से तय होती है: `09-12-2026` → HO, `09-12-2026 ABD` → ABD, `09-12-2026-MH` → MH।
-3. Min / Max बदलें। बदली हुई सेल लाल दिखेगी।
-4. `Export` — एक Excel बनेगी जिसमें HO, ABD, MH तीन शीट होंगी।
+## One-time setup (gear icon)
+**Gemini key (free):** create a key at https://aistudio.google.com/apikey and paste it in Settings. Use `Show models my key can use` to pick a model.
 
-बदलाव उसी ब्राउज़र में सेव रहते हैं।
+**Google Sheet backup:**
+1. Create a Google Sheet, open `Extensions > Apps Script`, paste `apps-script/Code.gs`, change `TOKEN` to your own secret.
+2. `Deploy > New deployment > Web app`, Execute as `Me`, access `Anyone`. Copy the web app URL.
+3. In Settings paste the URL and the same token, press `Test connection`.
 
-इंटरनेट चाहिए: Excel, zip और rar पढ़ने की लाइब्रेरी CDN से आती हैं।
+Every change is sent to the sheet (tabs HO, ABD, MH, columns Branch / Code / Min / Max / Date / Time / Group / Source). If the phone is offline or the page is closed, changes wait on the device and are sent next time the page opens.
 
-## कंप्यूटर पर चलाना
+Keys and sheet links are stored only in the browser of the device that entered them.
 
+## Run on a computer
     python -m http.server 8765
-
-फिर http://localhost:8765 खोलें।
+Then open http://localhost:8765. Internet is needed for the Excel, zip and rar libraries.
