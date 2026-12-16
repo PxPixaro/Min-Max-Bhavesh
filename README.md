@@ -7,10 +7,11 @@ Browser tool for Raj Group. Files are read on your own device and are never uplo
 2. Click any row and it turns light green, so you always know which part you are filling. Changed Min/Max cells turn red.
 3. **Scan** tab (works best on a phone): pick the group, press `Take photo` once per printed page, then `Done`. Gemini reads the ball-pen changes. Sure ones are applied; the rest are shown for you to accept, edit or reject.
 4. **Export** makes an Excel with HO, ABD and MH sheets (`HO0000`, code, min, max).
-5. **Activity** tab: pick a date to see which files were loaded and what was changed. When the work is finished, delete that date or everything.
+5. **Done · Delete all** (Data tab) downloads the changes and then deletes all data from the app and the Google Sheet.
+6. **Activity** tab: pick a date to see which files were loaded and what was changed. When the work is finished, delete that date or everything.
 
 ## One-time setup (gear icon)
-**Gemini key (free):** create a key at https://aistudio.google.com/apikey and paste it in Settings. Use `Show models my key can use` to pick a model.
+**Gemini key (free):** create a key at https://aistudio.google.com/apikey and paste it in Settings. Default models, tried in order: `gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`. Change them in Settings (backup box accepts several, separated by commas). `Find working photo models` tests which models can really read a photo.
 
 **Google Sheet backup:**
 1. Create a Google Sheet, open `Extensions > Apps Script`, paste `apps-script/Code.gs`, change `TOKEN` to your own secret.
