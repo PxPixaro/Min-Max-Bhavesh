@@ -1,7 +1,7 @@
 // Reads photos of printed stock sheets with Gemini and finds hand-written Min/Max corrections.
 const API = 'https://generativelanguage.googleapis.com/v1beta';
 
-export async function compressImage(file, maxSide = 2000, quality = 0.85) {
+export async function compressImage(file, maxSide = 1600, quality = 0.8) {
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
   const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
@@ -30,11 +30,24 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const short = (s) => String(s).replace(/\s+/g, ' ').slice(0, 110);
 
+const TIMEOUT_MS = 50000;
+
 async function call(url, apiKey, init, { tries = 2, onNote, label = '' } = {}) {
   let last;
   for (let attempt = 0; attempt < tries; attempt++) {
-    const response = await fetch(url, { ...init, headers: { ...init?.headers, 'x-goog-api-key': apiKey } });
-    if (response.ok) return response.json();
+    // A model that does not answer in 50 seconds is dropped so the next model can try.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    let response;
+    try {
+      response = await fetch(url, { ...init, signal: controller.signal, headers: { ...init?.headers, 'x-goog-api-key': apiKey } });
+      if (response.ok) return await response.json();
+    } catch (error) {
+      if (error.name === 'AbortError') throw Object.assign(new Error(`${label || 'Model'} took more than ${TIMEOUT_MS / 1000}s`), { status: 0 });
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
     let message = `${response.status}`;
     let retrySeconds = 0;
     try {
@@ -62,16 +75,20 @@ async function call(url, apiKey, init, { tries = 2, onNote, label = '' } = {}) {
 }
 
 /** Runs `run(model)` on each model in turn until one works. Resolves { model, value }. */
-const GONE = /no longer available|not found|not supported|deprecated|is not a valid model/i;
+const cooldown = new Map();
+const GONE =/no longer available|not found|not supported|deprecated|is not a valid model/i;
 
 export async function withModels(models, run, onNote) {
   if (!models.length) throw Object.assign(new Error('No model is set. Add one in Settings.'), { unavailable: true });
   const failures = [];
-  for (const model of models) {
+  // A model that just timed out or hit its limit is skipped for 5 minutes, so every photo does not wait for it again.
+  const live = models.filter((m) => !(cooldown.get(m) > Date.now()));
+  for (const model of live.length ? live : models) {
     try {
       return { model, value: await run(model) };
     } catch (error) {
       if (error.fatal) throw error;
+      if ([0, 429, 503].includes(error.status)) cooldown.set(model, Date.now() + 5 * 60 * 1000);
       failures.push({ model, error });
       onNote?.(`${model} failed (${short(error.message)}). Trying the next model…`);
     }
@@ -253,7 +270,8 @@ const PAGE_SCHEMA = {
 
 export function buildPrompt(branch, group, rows) {
   const suffix = branch === 'HO' ? '' : ` ${branch}`;
-  const list = rows.map((r) => `${r.code} | ${r.desc} | Min=${r.min} | Max=${r.max}`).join('\n');
+  // Codes and numbers only: descriptions are not needed to match a row and make the request slower.
+  const list = rows.map((r) => `${r.code} | Min=${r.min} | Max=${r.max}`).join('\n');
   return `You are reading a photo of a printed stock report page for the group "${group}". Columns: Product Code, Description, Unit, Issue, Stock, "Min${suffix}", "Max${suffix}", STDPKG.
 A person has changed some Min or Max numbers by hand with a ball pen: a printed number crossed out and a new number written, or a new number written next to or over it.
 
@@ -267,7 +285,7 @@ For each changed row put in "changes":
 - confidence: 0 to 1. Be strict: use less than 0.9 if any digit is unclear, the ink is smudged, the row alignment is uncertain, or you are not sure which column the number belongs to. Use 0.97 or more only when you are certain.
 - note: a few words about anything doubtful, otherwise an empty string.
 
-Valid products for this group (code | description | printed Min | printed Max):
+Valid products for this group (code | printed Min | printed Max):
 ${list}`;
 }
 

@@ -118,8 +118,11 @@
     <h2>Settings</h2>
     <h3>Photo scan (Gemini)</h3>
     <label>API key <input id="setKey" type="password" autocomplete="off" placeholder="Paste your free Gemini API key"></label>
-    <label>Primary model <input id="setModel" list="models" placeholder="Leave empty to pick automatically"></label>
-    <label>Secondary model (used if the primary fails) <input id="setModel2" list="models" placeholder="Optional"></label>
+    <label>Scan mode
+      <select id="setMode"><option value="fast">Fast: primary model first (recommended)</option><option value="accurate">Accurate: secondary (strong) model first</option></select>
+    </label>
+    <label>Primary model (fast) <input id="setModel" list="models" placeholder="Leave empty to pick automatically"></label>
+    <label>Secondary model (strong, also used if the primary fails) <input id="setModel2" list="models" placeholder="Optional"></label>
     <label>Backup models (used one by one if the others fail, separate with commas) <input id="setModel3" placeholder="Optional, e.g. model-a, model-b, model-c"></label>
     <datalist id="models"></datalist>
     <div class="row"><button type="button" id="listModels" class="btn small">Show models my key can use</button><button type="button" id="autoModels" class="btn small">Find working photo models</button><span id="modelMsg" class="hint"></span></div>

@@ -142,12 +142,18 @@ export function removeGroup(branch, group) {
 const SETTINGS = 'minmax-portal-settings';
 const DEFAULTS = {
   // Tried in this order; if all are refused the app asks the key for its own model list.
-  geminiKey: '', model: 'gemini-3.5-flash-lite', modelSecondary: 'gemini-3.8-flash', modelBackup: 'gemini-3.1-flash-lite, gemini-3.6-flash, gemini-3-flash',
+  geminiKey: '', model: 'gemini-3.5-flash-lite', modelSecondary: 'gemini-3.8-flash', modelBackup: 'gemini-3.1-flash-lite, gemini-3.6-flash, gemini-3.5-flash',
+  mode: 'fast', // fast: primary model first. accurate: secondary (strong) model first.
   crossCheck: false, threshold: 0.95, sheetUrl: '', sheetToken: '',
 };
 // The backup box may hold several models separated by commas; they are tried in order.
-export const modelChain = (s = getSettings()) => [...new Set([s.model, s.modelSecondary, s.modelBackup]
-  .flatMap((m) => String(m || '').split(/[,\n;]+/)).map((m) => m.trim()).filter(Boolean))];
+export const modelChain = (s = getSettings()) => {
+  const first = s.mode === 'accurate' ? [s.modelSecondary, s.model] : [s.model, s.modelSecondary];
+  return [...new Set([...first, s.modelBackup]
+    .flatMap((m) => String(m || '').split(/[,\n;]+/)).map((m) => m.trim()).filter(Boolean))];
+};
+// The model used for a second opinion is always the one that did not read the page first.
+export const opinionModel = (s = getSettings()) => String((s.mode === 'accurate' ? s.model : s.modelSecondary) || '').trim();
 export function getSettings() {
   try {
     return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS)) };

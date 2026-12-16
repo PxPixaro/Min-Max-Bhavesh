@@ -306,6 +306,7 @@ $('settingsBtn').addEventListener('click', () => {
   const s = getSettings();
   for (const [id, key] of Object.entries(settingsFields)) $(id).value = s[key];
   $('setCross').checked = Boolean(s.crossCheck);
+  $('setMode').value = s.mode === 'accurate' ? 'accurate' : 'fast';
   $('setThreshold').value = String(s.threshold);
   if (![...$('setThreshold').options].some((o) => o.value === String(s.threshold))) $('setThreshold').value = '0.95';
   $('modelMsg').textContent = '';
@@ -319,6 +320,7 @@ function saveSettings() {
     modelSecondary: $('setModel2').value.trim(),
     modelBackup: $('setModel3').value.trim(),
     crossCheck: $('setCross').checked,
+    mode: $('setMode').value,
     threshold: Number($('setThreshold').value),
     sheetUrl: $('setUrl').value.trim(),
     sheetToken: $('setToken').value.trim(),

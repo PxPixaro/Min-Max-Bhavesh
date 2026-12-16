@@ -1,7 +1,7 @@
 // Scan screen: collect photos one by one, find each page's group, read the pen changes,
 // apply the sure ones and ask for a human look at the rest.
 import {
-  state, bus, setValues, groupsOf, getSettings, setSettings, modelChain,
+  state, bus, setValues, groupsOf, getSettings, setSettings, modelChain, opinionModel,
 } from './store.js';
 import {
   compressImage, detectGroup, readPage, classify, needsSecondOpinion, agrees, listModels, pickModels, probeModels,
@@ -90,10 +90,19 @@ export function initScan({ toast, gotoData }) {
     $('lightImg').src = url;
     $('lightbox').showModal();
   }
+  // The progress line counts seconds so a slow model never looks frozen.
+  let tickText = '';
+  let tickStart = 0;
+  let tickTimer = null;
+  const paintTick = () => {
+    $('scanProgress').querySelector('p').textContent = tickStart
+      ? `${tickText} · ${Math.round((Date.now() - tickStart) / 1000)}s` : tickText;
+  };
   function setProgress(done, total, text) {
     $('scanProgress').hidden = false;
     $('scanProgress').querySelector('i').style.width = `${Math.round((done / Math.max(total, 1)) * 100)}%`;
-    $('scanProgress').querySelector('p').textContent = text;
+    tickText = text;
+    paintTick();
   }
   function fail(text) {
     $('scanError').hidden = !text;
@@ -106,7 +115,9 @@ export function initScan({ toast, gotoData }) {
     const { settings, models, branch, groups, fixed } = ctx;
     let group = photo.group || fixed;
     if (!group) {
-      const d = await detectGroup({ apiKey: settings.geminiKey, models, blob: photo.blob, groups, onNote });
+      // Reading the group name needs far less detail, so a small copy is sent: much faster.
+      photo.small ||= await compressImage(photo.blob, 900, 0.7);
+      const d = await detectGroup({ apiKey: settings.geminiKey, models, blob: photo.small, groups, onNote });
       photo.model = d.model;
       if (!d.readable) { photo.status = 'unreadable'; photo.note = d.issue || 'The photo is not clear enough to read'; return; }
       if (!d.group) {
@@ -140,7 +151,7 @@ export function initScan({ toast, gotoData }) {
       const rows = state.rows[branch].filter((r) => r.group === group);
       const result = classify(entries, rows, settings.threshold);
       let { auto, review } = result;
-      const second = (settings.modelSecondary || '').trim();
+      const second = opinionModel(settings);
       if (settings.crossCheck && second) {
         const candidates = review.filter(needsSecondOpinion);
         const images = [...new Set(candidates.map((c) => c.image))];
@@ -173,6 +184,17 @@ export function initScan({ toast, gotoData }) {
   }
 
   async function run(indices) {
+    tickStart = Date.now();
+    tickTimer = setInterval(paintTick, 1000);
+    try {
+      await runInner(indices);
+    } finally {
+      clearInterval(tickTimer);
+      tickStart = 0;
+    }
+  }
+
+  async function runInner(indices) {
     let settings = getSettings();
     fail('');
     if (!settings.geminiKey) { fail('Add your Gemini API key in Settings (gear icon) first.'); return; }
@@ -203,28 +225,33 @@ export function initScan({ toast, gotoData }) {
       return;
     }
     const ctx = { settings, models: modelChain(settings), branch, groups: groupInfo(branch), fixed: groupEl.value };
-    let refreshed = false;
-    for (const i of indices) {
-      setProgress(step, indices.length, `Reading photo ${i + 1} (${step + 1} of ${indices.length})…`);
-      try {
+    let refreshing = null;
+    let next = 0;
+    // Three photos are read at the same time. The free limits (RPM) allow it, and it is about 3x faster.
+    const worker = async () => {
+      while (!fatal && next < indices.length) {
+        const i = indices[next++];
+        setProgress(step, indices.length, `Reading photo ${i + 1}… (${step} of ${indices.length} done)`);
         try {
-          await readOne(photos[i], ctx, onNote);
+          try {
+            await readOne(photos[i], ctx, onNote);
+          } catch (error) {
+            if (!error.unavailable || ctx.refreshed) throw error;
+            refreshing ||= refreshModels().then(() => { ctx.refreshed = true; ctx.settings = settings; ctx.models = modelChain(settings); });
+            await refreshing;
+            await readOne(photos[i], ctx, onNote);
+          }
         } catch (error) {
-          if (!error.unavailable || refreshed) throw error;
-          refreshed = true;
-          await refreshModels();
-          ctx.settings = settings;
-          ctx.models = modelChain(settings);
-          await readOne(photos[i], ctx, onNote);
+          photos[i].status = 'error';
+          photos[i].note = error.message;
+          if (error.fatal) fatal = error.message;
         }
-      } catch (error) {
-        photos[i].status = 'error';
-        photos[i].note = error.message;
-        if (error.fatal) { fatal = error.message; break; }
+        step += 1;
+        setProgress(step, indices.length, `${step} of ${indices.length} photos done`);
+        drawTray();
       }
-      step += 1;
-      drawTray();
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, indices.length) }, worker));
     if (fatal) {
       busy = false;
       refreshButtons();
