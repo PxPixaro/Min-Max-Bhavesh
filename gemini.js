@@ -106,17 +106,70 @@ export function pickModels(names, count = 3) {
     .map((m) => m.n);
 }
 
-async function generate({ apiKey, model, blob, prompt, schema, onNote }) {
+// Models that accept a "thinking budget" answer much faster with thinking switched off.
+// A model that rejects it is remembered and called without it.
+const noThinkingConfig = new Set();
+
+/**
+ * Sends a tiny test photo ("47") to each model and keeps only those that really read images.
+ * Stops once `want` models have worked. Resolves [{ name, ok, ms, error }].
+ */
+export async function probeModels(apiKey, names, { want = 3, onNote } = {}) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 240;
+  canvas.height = 100;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, 240, 100);
+  ctx.fillStyle = '#000';
+  ctx.font = 'bold 72px sans-serif';
+  ctx.fillText('47', 60, 78);
+  const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.9));
+  const schema = { type: 'OBJECT', properties: { number: { type: 'NUMBER' } }, required: ['number'] };
+  const results = [];
+  let good = 0;
+  for (const name of names) {
+    onNote?.(`Testing ${name} (${results.length + 1} of ${names.length})…`);
+    const started = performance.now();
+    try {
+      const value = await Promise.race([
+        generate({ apiKey, model: name, blob, prompt: 'Read the number written in the image. Return JSON.', schema, tries: 1 }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('took more than 40 seconds')), 40000)),
+      ]);
+      const ok = Number(value.number) === 47;
+      results.push({ name, ok, ms: Math.round(performance.now() - started), error: ok ? '' : 'did not read the test photo correctly' });
+      if (ok) good += 1;
+    } catch (error) {
+      if (error.fatal) throw error;
+      results.push({ name, ok: false, ms: Math.round(performance.now() - started), error: short(error.message) });
+    }
+    if (good >= want) break;
+  }
+  return results;
+}
+
+async function generate({ apiKey, model, blob, prompt, schema, onNote, tries = 2 }) {
   const data = await blobToBase64(blob);
-  const body = {
-    contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data } }] }],
-    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema },
-  };
-  const result = await call(`${API}/models/${encodeURIComponent(model)}:generateContent`, apiKey, {
+  const send = (config) => call(`${API}/models/${encodeURIComponent(model)}:generateContent`, apiKey, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }, { onNote, label: model });
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data } }] }],
+      generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema, ...config },
+    }),
+  }, { onNote, label: model, tries });
+  let result;
+  if (noThinkingConfig.has(model)) {
+    result = await send({});
+  } else {
+    try {
+      result = await send({ thinkingConfig: { thinkingBudget: 0 } });
+    } catch (error) {
+      if (error.status !== 400 || error.fatal) throw error;
+      noThinkingConfig.add(model);
+      result = await send({});
+    }
+  }
   const text = (result.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
   if (!text) {
     throw new Error(result.promptFeedback?.blockReason ? `Blocked: ${result.promptFeedback.blockReason}` : 'The model returned nothing for this photo');
@@ -204,7 +257,8 @@ export function buildPrompt(branch, group, rows) {
   return `You are reading a photo of a printed stock report page for the group "${group}". Columns: Product Code, Description, Unit, Issue, Stock, "Min${suffix}", "Max${suffix}", STDPKG.
 A person has changed some Min or Max numbers by hand with a ball pen: a printed number crossed out and a new number written, or a new number written next to or over it.
 
-Report ONLY the rows where hand-written ink changed the Min or Max value. Ignore printed numbers that were not touched, ticks, circles, underlines and other marks.
+Look only for HAND-WRITTEN ball-pen ink (blue, black or red pen strokes added on top of the print). Printed text is never a change. Do not copy or transcribe the printed table.
+Report ONLY the rows where hand-written ink changed the Min or Max value. Ignore printed numbers that were not touched, ticks, circles, underlines, stamps and other marks. If no row has hand-written changes, return an empty "changes" list.
 Set readable=false (and say why in issue) if the photo is too blurry, dark, cut off or tilted to read the rows reliably.
 For each changed row put in "changes":
 - code: the exact Product Code copied from the list below (match the printed code on that row to this list).

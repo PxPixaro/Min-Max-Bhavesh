@@ -5,7 +5,7 @@ import {
   state, bus, setValues, putGroup, editedIn, deleteDate, deleteAll, groupsOf, changedCount, getSettings, setSettings,
 } from './store.js';
 import { status, flush, testConnection, lastSyncError, pendingCount } from './sync.js';
-import { listModels, pickModels } from './gemini.js';
+import { listModels, pickModels, probeModels } from './gemini.js';
 import { initScan } from './scan.js';
 
 const XLSX = window.XLSX;
@@ -341,14 +341,25 @@ $('listModels').addEventListener('click', async () => {
 $('autoModels').addEventListener('click', async () => {
   const key = $('setKey').value.trim();
   if (!key) { $('modelMsg').textContent = 'Paste the API key first.'; return; }
+  $('autoModels').disabled = true;
+  $('modelList').innerHTML = '';
   $('modelMsg').textContent = 'Checking…';
   try {
-    const picked = pickModels(await listModels(key), 6);
-    if (!picked.length) { $('modelMsg').textContent = 'No usable models found for this key.'; return; }
-    [$('setModel').value, $('setModel2').value, $('setModel3').value] = [picked[0] || '', picked[1] || '', picked.slice(2).join(', ')];
-    $('modelMsg').textContent = `Picked: ${picked.join(', ')}. Change them if you like.`;
+    const candidates = pickModels(await listModels(key), 10);
+    const results = await probeModels(key, candidates, {
+      want: 4, onNote: (t) => { $('modelMsg').textContent = t; },
+    });
+    $('modelList').innerHTML = results.map((r) => (r.ok
+      ? `<div>✓ ${esc(r.name)} · reads photos · ${(r.ms / 1000).toFixed(1)}s</div>`
+      : `<div>✗ ${esc(r.name)} · ${esc(r.error)}</div>`)).join('');
+    const working = results.filter((r) => r.ok).map((r) => r.name);
+    if (!working.length) { $('modelMsg').textContent = 'No model could read the test photo. Check the key.'; return; }
+    [$('setModel').value, $('setModel2').value, $('setModel3').value] = [working[0], working[1] || '', working.slice(2).join(', ')];
+    $('modelMsg').textContent = `${working.length} working models filled in. Change them if you like.`;
   } catch (error) {
     $('modelMsg').textContent = `Key problem: ${error.message}`;
+  } finally {
+    $('autoModels').disabled = false;
   }
 });
 $('testSheet').addEventListener('click', async () => {

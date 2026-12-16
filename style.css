@@ -156,6 +156,7 @@ tbody tr.flash td { animation: flash 1.6s var(--ease) 2; }
 .sub { margin: 14px 0 6px; color: var(--gold); font-size: 14px; text-transform: uppercase; letter-spacing: .5px; }
 .glass-solid label.inline { display: flex; align-items: flex-start; gap: 8px; font-weight: 600; }
 .glass-solid label.inline input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--gold); flex: none; }
+.mlist div { padding: 1px 0; }
 .plist { display: grid; gap: 8px; }
 .prow { display: flex; gap: 12px; align-items: center; background: rgba(255, 255, 255, .12); border: 1px solid var(--glass-line); border-radius: 12px; padding: 8px; }
 .prow.bad { border-color: #ff8f9b; background: rgba(255, 92, 108, .18); }

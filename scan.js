@@ -4,7 +4,7 @@ import {
   state, bus, setValues, groupsOf, getSettings, setSettings, modelChain,
 } from './store.js';
 import {
-  compressImage, detectGroup, readPage, classify, needsSecondOpinion, agrees, listModels, pickModels,
+  compressImage, detectGroup, readPage, classify, needsSecondOpinion, agrees, listModels, pickModels, probeModels,
 } from './gemini.js';
 
 const $ = (id) => document.getElementById(id);
@@ -187,8 +187,9 @@ export function initScan({ toast, gotoData }) {
     // Ask Google which models this key can use now, and save the newest three.
     const refreshModels = async () => {
       onNote('Finding the models your key can use…');
-      const picked = pickModels(await listModels(settings.geminiKey), 6);
-      if (!picked.length) throw Object.assign(new Error('This key has no usable Gemini models'), { fatal: true });
+      const tested = await probeModels(settings.geminiKey, pickModels(await listModels(settings.geminiKey), 10), { want: 4, onNote });
+      const picked = tested.filter((t) => t.ok).map((t) => t.name);
+      if (!picked.length) throw Object.assign(new Error(`No model could read a test photo (${tested.map((t) => `${t.name}: ${t.error}`).join('; ')})`), { fatal: true });
       setSettings({ model: picked[0], modelSecondary: picked[1] || '', modelBackup: picked.slice(2).join(', ') });
       settings = getSettings();
       toast(`Using models: ${picked.join(', ')}`);
