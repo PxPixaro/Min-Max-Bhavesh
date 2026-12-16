@@ -142,7 +142,7 @@ export function removeGroup(branch, group) {
 const SETTINGS = 'minmax-portal-settings';
 const DEFAULTS = {
   // Tried in this order; if all are refused the app asks the key for its own model list.
-  geminiKey: '', model: 'gemini-3.8-flash', modelSecondary: 'gemini-3.7-flash', modelBackup: 'gemini-2.5-flash, gemini-2.5-flash-lite',
+  geminiKey: '', model: 'gemini-3.5-flash-lite', modelSecondary: 'gemini-3.8-flash', modelBackup: 'gemini-3.1-flash-lite, gemini-3.6-flash, gemini-3-flash',
   crossCheck: false, threshold: 0.95, sheetUrl: '', sheetToken: '',
 };
 // The backup box may hold several models separated by commas; they are tried in order.

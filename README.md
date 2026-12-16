@@ -11,7 +11,7 @@ Browser tool for Raj Group. Files are read on your own device and are never uplo
 6. **Activity** tab: pick a date to see which files were loaded and what was changed. When the work is finished, delete that date or everything.
 
 ## One-time setup (gear icon)
-**Gemini key (free):** create a key at https://aistudio.google.com/apikey and paste it in Settings. Default models, tried in order: `gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`. Change them in Settings (backup box accepts several, separated by commas). `Find working photo models` tests which models can really read a photo.
+**Gemini key (free):** create a key at https://aistudio.google.com/apikey and paste it in Settings. Default models, tried in order: `gemini-3.5-flash-lite` (500 free requests a day), `gemini-3.8-flash`, then `gemini-3.1-flash-lite`, `gemini-3.6-flash`, `gemini-3-flash`. Change them in Settings (backup box accepts several, separated by commas). `Find working photo models` tests which models can really read a photo.
 
 **Google Sheet backup:**
 1. Create a Google Sheet, open `Extensions > Apps Script`, paste `apps-script/Code.gs`, change `TOKEN` to your own secret.
