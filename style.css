@@ -153,6 +153,19 @@ tbody tr.flash td { animation: flash 1.6s var(--ease) 2; }
 .rcard .vals { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .rcard .vals label { display: flex; align-items: center; gap: 6px; font-weight: 700; }
 .rcard .vals input { width: 90px; border: 2px solid var(--blue2); border-radius: 8px; padding: 6px 8px; font-weight: 800; text-align: right; }
+.sub { margin: 14px 0 6px; color: var(--gold); font-size: 14px; text-transform: uppercase; letter-spacing: .5px; }
+.glass-solid label.inline { display: flex; align-items: flex-start; gap: 8px; font-weight: 600; }
+.glass-solid label.inline input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--gold); flex: none; }
+.plist { display: grid; gap: 8px; }
+.prow { display: flex; gap: 12px; align-items: center; background: rgba(255, 255, 255, .12); border: 1px solid var(--glass-line); border-radius: 12px; padding: 8px; }
+.prow.bad { border-color: #ff8f9b; background: rgba(255, 92, 108, .18); }
+.prow img { width: 52px; height: 68px; object-fit: cover; border-radius: 8px; cursor: pointer; flex: none; background: #000; }
+.prow .info { flex: 1; min-width: 0; }
+.prow .info b { display: block; }
+.prow .info small { color: #cfe0ff; }
+.prow .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.prow select { max-width: 100%; padding: 5px 8px; }
+.rcard .grp { color: var(--blue2); font-weight: 800; font-size: 12px; text-transform: uppercase; }
 .rcard .vals input[list] { width: 160px; text-align: left; }
 .rcard .acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .rcard .btn { color: var(--ink); border-color: var(--line); background: #eef3fb; }

@@ -52,6 +52,7 @@ export function parseWorkbook(XLSX, data, fileName) {
       const find = (test) => names.findIndex(test);
       const c = {
         code: find((n) => n === 'productcode' || n === 'code'),
+        ig: find((n) => n === 'itemgroup'),
         desc: find((n) => n === 'description'),
         unit: find((n) => n === 'unit'),
         min: find((n) => /^min/.test(n)),
@@ -80,6 +81,7 @@ export function parseWorkbook(XLSX, data, fileName) {
       rows.push({
         group,
         code,
+        ig: text(at(line, col.ig)),
         desc: text(at(line, col.desc)),
         unit: text(at(line, col.unit)),
         issue: text(at(line, col.issue)),

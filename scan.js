@@ -1,22 +1,35 @@
-// Scan screen: collect photos one by one, read them with Gemini, apply sure results, review the rest.
-import { state, bus, setValues, groupsOf, getSettings } from './store.js';
-import { compressImage, scanImage, classify } from './gemini.js';
+// Scan screen: collect photos one by one, find each page's group, read the pen changes,
+// apply the sure ones and ask for a human look at the rest.
+import {
+  state, bus, setValues, groupsOf, getSettings, modelChain,
+} from './store.js';
+import {
+  compressImage, detectGroup, readPage, classify, needsSecondOpinion, agrees,
+} from './gemini.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-let photos = []; // { blob, url }
+// status: new | ok | nogroup | unreadable | error
+let photos = [];
 let busy = false;
-let session = null; // { branch, group, urls, pending: [...] }
+let session = null; // { branch, autoCount, pending: [] }
 
 export function initScan({ toast, gotoData }) {
   const branchEl = $('scanBranch');
   const groupEl = $('scanGroup');
 
+  const groupInfo = (branch) => groupsOf(branch).map((name) => ({
+    name,
+    aliases: [...new Set(state.rows[branch].filter((r) => r.group === name && r.ig && r.ig !== name).map((r) => r.ig))].slice(0, 3),
+  }));
+
   function fillGroups() {
     const previous = groupEl.value;
     const groups = groupsOf(branchEl.value);
-    groupEl.innerHTML = groups.length ? groups.map((g) => `<option>${esc(g)}</option>`).join('') : '<option value="">No data loaded</option>';
+    groupEl.innerHTML = groups.length
+      ? `<option value="">Auto-detect group from each photo</option>${groups.map((g) => `<option>${esc(g)}</option>`).join('')}`
+      : '<option value="">No data loaded</option>';
     if (groups.includes(previous)) groupEl.value = previous;
     $('scanHint').textContent = groups.length ? '' : `Import ${branchEl.value} files on the Data tab first.`;
     refreshButtons();
@@ -26,16 +39,21 @@ export function initScan({ toast, gotoData }) {
     if (!photos.length && !busy) branchEl.value = e.detail.branch;
     fillGroups();
   });
-  const rowsOfGroup = () => state.rows[branchEl.value].filter((r) => r.group === groupEl.value);
 
+  const waiting = () => photos.filter((p) => p.status === 'new' || p.status === 'error').length;
   function refreshButtons() {
-    const ready = photos.length > 0 && groupEl.value && !busy;
+    const ready = waiting() > 0 && groupsOf(branchEl.value).length > 0 && !busy;
     $('scanDone').disabled = !ready;
-    $('scanDone').textContent = photos.length ? `Done · Scan ${photos.length} photo${photos.length > 1 ? 's' : ''}` : 'Done · Scan photos';
+    const n = waiting();
+    $('scanDone').textContent = n ? `Done · Scan ${n} photo${n > 1 ? 's' : ''}` : 'Done · Scan photos';
   }
 
   function drawTray() {
-    $('tray').innerHTML = photos.map((p, i) => `<div class="thumb" data-i="${i}"><img src="${p.url}" alt="Photo ${i + 1}"><span>${i + 1}</span><button type="button" aria-label="Remove photo ${i + 1}" data-remove="${i}">×</button></div>`).join('');
+    $('tray').innerHTML = photos.map((p, i) => {
+      const cls = p.status === 'ok' ? ' done' : ['nogroup', 'unreadable', 'error'].includes(p.status) ? ' bad' : '';
+      return `<div class="thumb${cls}" data-i="${i}"><img src="${p.url}" alt="Photo ${i + 1}"><span>${i + 1}</span>`
+        + `<button type="button" aria-label="Remove photo ${i + 1}" data-remove="${i}">×</button></div>`;
+    }).join('');
     refreshButtons();
   }
 
@@ -43,39 +61,38 @@ export function initScan({ toast, gotoData }) {
     for (const file of files) {
       try {
         const blob = await compressImage(file);
-        photos.push({ blob, url: URL.createObjectURL(blob) });
+        photos.push({ blob, url: URL.createObjectURL(blob), status: 'new', group: '', note: '', model: '', items: [], settled: false });
         drawTray();
       } catch (error) {
         toast(`Photo skipped: ${error.message}`, true);
       }
     }
   }
+  function removePhoto(i) {
+    const [gone] = photos.splice(i, 1);
+    URL.revokeObjectURL(gone.url);
+    drawTray();
+    if (session) drawPhotos();
+  }
 
   $('camInput').addEventListener('change', async (e) => { await addFiles([...e.target.files]); e.target.value = ''; });
   $('picInput').addEventListener('change', async (e) => { await addFiles([...e.target.files]); e.target.value = ''; });
   $('tray').addEventListener('click', (e) => {
     const remove = e.target.closest('[data-remove]');
-    if (remove) {
-      const [gone] = photos.splice(Number(remove.dataset.remove), 1);
-      URL.revokeObjectURL(gone.url);
-      drawTray();
-      return;
-    }
+    if (remove) { removePhoto(Number(remove.dataset.remove)); return; }
     const thumb = e.target.closest('.thumb');
     if (thumb) openPhoto(photos[Number(thumb.dataset.i)].url);
   });
   branchEl.addEventListener('change', fillGroups);
   groupEl.addEventListener('change', refreshButtons);
-  document.querySelector('[data-view="scan"]').addEventListener('click', fillGroups);
 
   function openPhoto(url) {
     $('lightImg').src = url;
     $('lightbox').showModal();
   }
-
   function setProgress(done, total, text) {
     $('scanProgress').hidden = false;
-    $('scanProgress').querySelector('i').style.width = `${Math.round((done / total) * 100)}%`;
+    $('scanProgress').querySelector('i').style.width = `${Math.round((done / Math.max(total, 1)) * 100)}%`;
     $('scanProgress').querySelector('p').textContent = text;
   }
   function fail(text) {
@@ -83,70 +100,171 @@ export function initScan({ toast, gotoData }) {
     $('scanError').textContent = text || '';
   }
 
-  $('scanDone').addEventListener('click', async () => {
+  /* ----- reading ----- */
+
+  async function readOne(photo, ctx, onNote) {
+    const { settings, models, branch, groups, fixed } = ctx;
+    let group = photo.group || fixed;
+    if (!group) {
+      const d = await detectGroup({ apiKey: settings.geminiKey, models, blob: photo.blob, groups, onNote });
+      photo.model = d.model;
+      if (!d.readable) { photo.status = 'unreadable'; photo.note = d.issue || 'The photo is not clear enough to read'; return; }
+      if (!d.group) {
+        photo.status = 'nogroup';
+        photo.note = d.raw ? `"${d.raw}" is not a group in the imported data` : (d.issue || 'Group name not found on this page');
+        return;
+      }
+      group = d.group;
+    }
+    photo.group = group;
+    const rows = state.rows[branch].filter((r) => r.group === group);
+    const page = await readPage({ apiKey: settings.geminiKey, models, blob: photo.blob, branch, group, rows, onNote });
+    photo.model = page.model;
+    if (!page.readable) { photo.status = 'unreadable'; photo.note = page.issue || 'The photo is not clear enough to read'; return; }
+    photo.items = page.items;
+    photo.status = 'ok';
+    photo.note = '';
+  }
+
+  async function settle(indices, ctx, onNote) {
+    const { settings, branch } = ctx;
+    const byGroup = new Map();
+    for (const i of indices) {
+      const p = photos[i];
+      if (p.status !== 'ok' || p.settled) continue;
+      if (!byGroup.has(p.group)) byGroup.set(p.group, []);
+      byGroup.get(p.group).push({ image: i, items: p.items });
+      p.settled = true;
+    }
+    for (const [group, entries] of byGroup) {
+      const rows = state.rows[branch].filter((r) => r.group === group);
+      const result = classify(entries, rows, settings.threshold);
+      let { auto, review } = result;
+      const second = (settings.modelSecondary || '').trim();
+      if (settings.crossCheck && second) {
+        const candidates = review.filter(needsSecondOpinion);
+        const images = [...new Set(candidates.map((c) => c.image))];
+        const opinions = new Map();
+        for (const image of images) {
+          if (photos[image].model === second) continue;
+          try {
+            onNote?.(`Double-checking photo ${image + 1} with ${second}…`);
+            const page = await readPage({
+              apiKey: settings.geminiKey, models: [second], blob: photos[image].blob, branch, group, rows, onNote,
+            });
+            opinions.set(image, page.items);
+          } catch { /* keep the doubtful ones for the human check */ }
+        }
+        for (const c of candidates) {
+          if (opinions.has(c.image) && agrees(c, opinions.get(c.image))) {
+            review = review.filter((r) => r !== c);
+            auto.push({ ...c, flags: [] });
+          }
+        }
+      }
+      for (const p of auto) setValues(branch, p.row, p.newMin, p.newMax, 'scan');
+      session.autoCount += auto.length;
+      session.groups.add(group);
+      session.pending.push(
+        ...review.map((p) => ({ id: `r${session.seq++}`, kind: 'review', group, ...p })),
+        ...result.unmatched.map((u) => ({ id: `u${session.seq++}`, kind: 'unmatched', group, ...u })),
+      );
+    }
+  }
+
+  async function run(indices) {
     const settings = getSettings();
     fail('');
     if (!settings.geminiKey) { fail('Add your Gemini API key in Settings (gear icon) first.'); return; }
-    const b = branchEl.value;
-    const group = groupEl.value;
-    const rows = rowsOfGroup();
-    if (!rows.length) { fail('This group has no data.'); return; }
+    const models = modelChain(settings);
+    if (!models.length) { fail('Add at least one Gemini model in Settings.'); return; }
+    const branch = branchEl.value;
+    if (!session || session.branch !== branch) session = { branch, autoCount: 0, pending: [], seq: 0, groups: new Set() };
+    const ctx = { settings, models, branch, groups: groupInfo(branch), fixed: groupEl.value };
     busy = true;
     refreshButtons();
-    $('scanResult').hidden = true;
-    const perImage = [];
-    const used = photos.slice();
-    try {
-      for (let i = 0; i < used.length; i++) {
-        setProgress(i, used.length, `Reading photo ${i + 1} of ${used.length}…`);
-        const items = await scanImage({ apiKey: settings.geminiKey, model: settings.model, blob: used[i].blob, branch: b, rows });
-        perImage.push(items);
-        document.querySelectorAll('#tray .thumb')[i]?.classList.add('done');
+    let fatal = '';
+    let step = 0;
+    const onNote = (t) => setProgress(step, indices.length, t);
+    for (const i of indices) {
+      setProgress(step, indices.length, `Reading photo ${i + 1} (${step + 1} of ${indices.length})…`);
+      try {
+        await readOne(photos[i], ctx, onNote);
+      } catch (error) {
+        photos[i].status = 'error';
+        photos[i].note = error.message;
+        if (error.fatal) { fatal = error.message; break; }
       }
-      setProgress(used.length, used.length, 'Checking results…');
-    } catch (error) {
+      step += 1;
+      drawTray();
+    }
+    if (fatal) {
       busy = false;
       refreshButtons();
-      fail(`Scan stopped on photo ${perImage.length + 1}: ${error.message}`);
+      fail(`Stopped: ${fatal}. Check the Gemini key in Settings.`);
+      drawResult();
       return;
     }
+    setProgress(indices.length, indices.length, 'Checking results…');
+    await settle(indices, ctx, onNote);
     busy = false;
-    const result = classify(perImage, rows, settings.threshold);
-    // Rows are looked up again by code, because classify() indexes within this group only.
-    const sameGroup = state.rows[b].filter((r) => r.group === group);
-    for (const p of result.auto) setValues(b, sameGroup[p.index], p.newMin, p.newMax, 'scan');
-    session = {
-      branch: b, group, urls: used.map((p) => p.url), sameGroup, autoCount: result.auto.length,
-      pending: [
-        ...result.review.map((p, k) => ({ id: `r${k}`, kind: 'review', ...p })),
-        ...result.unmatched.map((u, k) => ({ id: `u${k}`, kind: 'unmatched', ...u })),
-      ],
-    };
-    photos = [];
-    $('tray').innerHTML = '';
     $('scanProgress').hidden = true;
-    refreshButtons();
+    drawTray();
     drawResult();
+  }
+
+  $('scanDone').addEventListener('click', () => {
+    const indices = photos.map((p, i) => (p.status === 'new' || p.status === 'error' ? i : -1)).filter((i) => i >= 0);
+    if (indices.length) run(indices);
   });
+
+  /* ----- results ----- */
+
+  function drawPhotos() {
+    const groups = groupsOf(session.branch);
+    $('photoList').innerHTML = photos.map((p, i) => {
+      const bad = ['nogroup', 'unreadable', 'error'].includes(p.status);
+      const found = p.items.length;
+      const text = p.status === 'ok'
+        ? `<b>${esc(p.group)}</b><small>${found} change${found === 1 ? '' : 's'} found${p.model ? ` · ${esc(p.model)}` : ''}</small>`
+        : p.status === 'new' ? '<b>Waiting to be scanned</b>'
+          : `<b>${p.status === 'unreadable' ? 'Photo not readable' : p.status === 'nogroup' ? 'Group not recognised' : 'Could not read'}</b><small>${esc(p.note)}</small>`;
+      const acts = bad
+        ? `<div class="acts"><select data-pick="${i}"><option value="">Choose group…</option>${groups.map((g) => `<option>${esc(g)}</option>`).join('')}</select>`
+          + `<button class="btn small" data-reread="${i}">Read again</button><button class="btn small" data-retake="${i}">Retake</button>`
+          + `<button class="btn small danger" data-drop="${i}">Remove</button></div>` : '';
+      return `<div class="prow${bad ? ' bad' : ''}"><img src="${p.url}" alt="Photo ${i + 1}" data-view="${i}"><div class="info"><small>Photo ${i + 1}</small>${text}${acts}</div></div>`;
+    }).join('');
+  }
 
   function updateSummary() {
     const left = session.pending.length;
-    $('scanSummary').textContent = `${session.autoCount} parts updated (highlighted in red on the Data tab). ${left ? `${left} still need your check below.` : 'Nothing left to check.'}`;
+    const bad = photos.filter((p) => ['nogroup', 'unreadable', 'error'].includes(p.status)).length;
+    $('scanSummary').textContent = `${session.autoCount} parts updated (red on the Data tab). `
+      + `${left ? `${left} need your check.` : 'Nothing to check.'}${bad ? ` ${bad} photo${bad > 1 ? 's need' : ' needs'} attention.` : ''}`;
+    $('reviewTitle').hidden = !left;
   }
 
   function drawResult() {
+    if (!session) return;
     $('scanResult').hidden = false;
     updateSummary();
+    drawPhotos();
+    drawReview();
+    $('scanResult').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function drawReview() {
     $('reviewList').innerHTML = session.pending.map((p) => {
       const photo = `<button class="btn small" data-photo="${p.id}">View photo ${p.image + 1}</button>`;
       if (p.kind === 'unmatched') {
-        return `<div class="rcard" data-id="${p.id}"><h4>Unknown code: ${esc(p.rawCode)}</h4><p class="why">Could not match this to a part in ${esc(session.group)}.</p>`
+        return `<div class="rcard" data-id="${p.id}"><span class="grp">${esc(p.group)}</span><h4>Unknown code: ${esc(p.rawCode)}</h4><p class="why">Could not match this to a part in this group.</p>`
           + `<div class="vals"><label>Part <input list="scanCodes" data-field="code" placeholder="Pick part"></label>`
           + `<label>Min <input data-field="min" inputmode="decimal" value="${esc(p.min ?? '')}"></label><label>Max <input data-field="max" inputmode="decimal" value="${esc(p.max ?? '')}"></label></div>`
           + `<div class="acts"><button class="btn primary small" data-act="accept">Apply</button>${photo}<button class="btn danger small" data-act="reject">Ignore</button></div></div>`;
       }
-      const row = session.sameGroup[p.index];
-      return `<div class="rcard" data-id="${p.id}"><h4>${esc(row.code)}</h4><p>${esc(row.desc)}</p>`
+      const row = p.row;
+      return `<div class="rcard" data-id="${p.id}"><span class="grp">${esc(p.group)}</span><h4>${esc(row.code)}</h4><p>${esc(row.desc)}</p>`
         + `<p class="why">${esc(p.flags.join(' · '))}</p>`
         + `<p>Now: Min <b>${esc(row.min)}</b> · Max <b>${esc(row.max)}</b></p>`
         + `<div class="vals"><label>Min <input data-field="min" inputmode="decimal" value="${esc(p.newMin)}"></label><label>Max <input data-field="max" inputmode="decimal" value="${esc(p.newMax)}"></label></div>`
@@ -155,16 +273,30 @@ export function initScan({ toast, gotoData }) {
     $('scanCodes')?.remove();
     const list = document.createElement('datalist');
     list.id = 'scanCodes';
-    list.innerHTML = session.sameGroup.map((r) => `<option value="${esc(r.code)}">${esc(r.desc)}`).join('');
+    list.innerHTML = state.rows[session.branch].filter((r) => session.groups.has(r.group))
+      .map((r) => `<option value="${esc(r.code)}">${esc(r.group)} · ${esc(r.desc)}`).join('');
     $('scanResult').appendChild(list);
-    $('scanResult').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
+
+  $('photoList').addEventListener('click', (e) => {
+    const t = e.target;
+    if (t.dataset.view !== undefined) { openPhoto(photos[Number(t.dataset.view)].url); return; }
+    if (t.dataset.drop !== undefined) { removePhoto(Number(t.dataset.drop)); updateSummary(); return; }
+    if (t.dataset.retake !== undefined) { removePhoto(Number(t.dataset.retake)); updateSummary(); $('camInput').click(); return; }
+    if (t.dataset.reread !== undefined) {
+      const i = Number(t.dataset.reread);
+      const pick = $('photoList').querySelector(`[data-pick="${i}"]`).value;
+      if (pick) photos[i].group = pick;
+      photos[i].status = 'new';
+      run([i]);
+    }
+  });
 
   $('reviewList').addEventListener('click', (e) => {
     const card = e.target.closest('.rcard');
     if (!card) return;
     const item = session.pending.find((p) => p.id === card.dataset.id);
-    if (e.target.dataset.photo) { openPhoto(session.urls[item.image]); return; }
+    if (e.target.dataset.photo) { openPhoto(photos[item.image].url); return; }
     const act = e.target.dataset.act;
     if (!act) return;
     if (act === 'accept') {
@@ -172,9 +304,9 @@ export function initScan({ toast, gotoData }) {
       const min = val('min') === '' ? '' : Number(val('min'));
       const max = val('max') === '' ? '' : Number(val('max'));
       if ([min, max].some((v) => v !== '' && !(v >= 0))) { toast('Enter valid numbers', true); return; }
-      let row = session.sameGroup[item.index];
+      let row = item.row;
       if (item.kind === 'unmatched') {
-        row = session.sameGroup.find((r) => r.code === val('code'));
+        row = state.rows[session.branch].find((r) => r.group === item.group && r.code === val('code'));
         if (!row) { toast('Pick a part from the list', true); return; }
       }
       setValues(session.branch, row, min, max, 'scan');
@@ -186,12 +318,17 @@ export function initScan({ toast, gotoData }) {
   });
 
   $('scanFinish').addEventListener('click', () => {
-    const { branch: b, group } = session;
+    const { branch } = session;
+    const groups = [...session.groups];
     $('scanResult').hidden = true;
-    gotoData(b, group);
+    photos.forEach((p) => URL.revokeObjectURL(p.url));
+    photos = [];
+    session = null;
+    drawTray();
+    gotoData(branch, groups.length === 1 ? groups[0] : '');
     toast('Scan finished');
   });
 
-  window.__scan = { addFiles, get session() { return session; } };
+  window.__scan = { addFiles, get photos() { return photos; }, get session() { return session; } };
   fillGroups();
 }

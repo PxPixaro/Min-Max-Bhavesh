@@ -23,103 +23,210 @@ export function blobToBase64(blob) {
   });
 }
 
-const norm = (code) => String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
-
-export function buildPrompt(branch, rows) {
-  const suffix = branch === 'HO' ? '' : ` ${branch}`;
-  const list = rows.map((r) => `${r.code} | ${r.desc} | Min=${r.min} | Max=${r.max}`).join('\n');
-  return `You are reading a photo of a printed stock report page. Columns: Product Code, Description, Unit, Issue, Stock, "Min${suffix}", "Max${suffix}", STDPKG.
-A person has changed some Min or Max numbers by hand with a ball pen: a printed number crossed out and a new number written, or a new number written next to or over it.
-
-Report ONLY the rows where hand-written ink changed the Min or Max value. Ignore printed numbers that were not touched, ticks, circles, underlines and other marks.
-For each such row return:
-- code: the exact Product Code copied from the list below (match the printed code on that row to this list).
-- min: the final hand-written Min value, or null if Min was not changed.
-- max: the final hand-written Max value, or null if Max was not changed.
-- confidence: 0 to 1. Be strict: use less than 0.9 if any digit is unclear, the ink is smudged, the row alignment is uncertain, or you are not sure which column the number belongs to. Use 0.97 or more only when you are certain.
-- note: a few words about anything doubtful, otherwise an empty string.
-
-Valid products for this page (code | description | printed Min | printed Max):
-${list}`;
-}
-
-const SCHEMA = {
-  type: 'ARRAY',
-  items: {
-    type: 'OBJECT',
-    properties: {
-      code: { type: 'STRING' },
-      min: { type: 'NUMBER', nullable: true },
-      max: { type: 'NUMBER', nullable: true },
-      confidence: { type: 'NUMBER' },
-      note: { type: 'STRING' },
-    },
-    required: ['code', 'confidence'],
-  },
-};
-
+const norm = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function call(url, apiKey, init, tries = 4) {
-  let lastMessage = '';
+/* ---------- HTTP with retry ---------- */
+
+async function call(url, apiKey, init, { tries = 2, onNote } = {}) {
+  let last;
   for (let attempt = 0; attempt < tries; attempt++) {
     const response = await fetch(url, { ...init, headers: { ...init?.headers, 'x-goog-api-key': apiKey } });
     if (response.ok) return response.json();
     let message = `${response.status}`;
     try { message = (await response.json()).error?.message || message; } catch { /* keep status */ }
-    lastMessage = message;
-    // Free tier returns 429 when you go too fast and 503 when the model is busy: wait and retry.
-    if ([429, 500, 503].includes(response.status) && attempt < tries - 1) {
-      await wait(3000 * (attempt + 1));
+    last = Object.assign(new Error(message), {
+      status: response.status,
+      // A bad key or no permission will fail on every model, so do not try the next one.
+      fatal: response.status === 401 || response.status === 403 || (response.status === 400 && /api key/i.test(message)),
+    });
+    if (!last.fatal && [429, 500, 503].includes(response.status) && attempt < tries - 1) {
+      const seconds = 5 * (attempt + 1);
+      onNote?.(`Gemini is busy, waiting ${seconds}s…`);
+      await wait(seconds * 1000);
       continue;
     }
-    throw new Error(message);
+    throw last;
   }
-  throw new Error(lastMessage);
+  throw last;
+}
+
+/** Runs `run(model)` on each model in turn until one works. Resolves { model, value }. */
+export async function withModels(models, run, onNote) {
+  let last = new Error('No model is set. Add one in Settings.');
+  for (const model of models) {
+    try {
+      return { model, value: await run(model) };
+    } catch (error) {
+      last = error;
+      if (error.fatal) throw error;
+      onNote?.(`${model} failed (${error.message}), trying the next model…`);
+    }
+  }
+  throw last;
 }
 
 export async function listModels(apiKey) {
-  const data = await call(`${API}/models?pageSize=200`, apiKey, { method: 'GET' }, 1);
+  const data = await call(`${API}/models?pageSize=200`, apiKey, { method: 'GET' }, { tries: 1 });
   return (data.models || [])
     .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
     .map((m) => m.name.replace(/^models\//, ''))
     .filter((n) => /^gemini/.test(n));
 }
 
-function parseJson(text) {
-  const clean = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-  const value = JSON.parse(clean);
-  return Array.isArray(value) ? value : [];
+/** Newest text/vision models first: higher version, then flash, then pro, then lite; stable before preview. */
+export function pickModels(names, count = 3) {
+  const skip = /image|tts|audio|live|embed|robotics|computer|learnlm|gemma|native|exp-/i;
+  return names
+    .filter((n) => !skip.test(n))
+    .map((n) => {
+      const v = n.match(/^gemini-(\d+(?:\.\d+)?)/);
+      const family = /lite/.test(n) ? 2 : /flash/.test(n) ? 0 : /pro/.test(n) ? 1 : 3;
+      return { n, v: v ? parseFloat(v[1]) : 0, family, preview: /preview|exp/.test(n) ? 1 : 0 };
+    })
+    .filter((m) => m.v > 0)
+    .sort((a, b) => b.v - a.v || a.family - b.family || a.preview - b.preview || a.n.localeCompare(b.n))
+    .slice(0, count)
+    .map((m) => m.n);
 }
 
-export async function scanImage({ apiKey, model, blob, branch, rows }) {
+async function generate({ apiKey, model, blob, prompt, schema, onNote }) {
   const data = await blobToBase64(blob);
   const body = {
-    contents: [{ parts: [{ text: buildPrompt(branch, rows) }, { inlineData: { mimeType: 'image/jpeg', data } }] }],
-    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA },
+    contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data } }] }],
+    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema },
   };
   const result = await call(`${API}/models/${encodeURIComponent(model)}:generateContent`, apiKey, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
-  const candidate = result.candidates?.[0];
-  const text = (candidate?.content?.parts || []).map((p) => p.text || '').join('');
-  if (!text) throw new Error(result.promptFeedback?.blockReason ? `Blocked: ${result.promptFeedback.blockReason}` : 'The model returned nothing for this photo');
-  return parseJson(text);
+  }, { onNote });
+  const text = (result.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+  if (!text) {
+    throw new Error(result.promptFeedback?.blockReason ? `Blocked: ${result.promptFeedback.blockReason}` : 'The model returned nothing for this photo');
+  }
+  const clean = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  return JSON.parse(clean);
 }
+
+/* ---------- step 1: which group is this page? ---------- */
+
+const GROUP_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    group: { type: 'STRING' },
+    confidence: { type: 'NUMBER' },
+    readable: { type: 'BOOLEAN' },
+    issue: { type: 'STRING' },
+  },
+  required: ['group', 'readable'],
+};
+
+/** groups: [{ name, aliases: [] }] */
+export function groupPrompt(groups) {
+  const list = groups.map((g) => `- ${g.name}${g.aliases.length ? `  (also printed as: ${g.aliases.join(', ')})` : ''}`).join('\n');
+  return `This is a photo of one printed page of a stock report. The page may show a title or group name at the top, and the ItemGroup column repeats the group on every row.
+Decide which group the page belongs to. Valid groups:
+${list}
+
+Return JSON:
+- group: the group name exactly as written after "- " in the list above, or "" if none clearly matches.
+- confidence: 0 to 1.
+- readable: false when the photo is too blurry, dark, cut off, glared or tilted to read the printed text.
+- issue: a few words explaining why when readable is false or the group is unclear, else "".`;
+}
+
+export function matchGroup(answer, groups) {
+  const key = norm(answer);
+  if (!key) return null;
+  const exact = groups.find((g) => norm(g.name) === key || g.aliases.some((a) => norm(a) === key));
+  return exact ? exact.name : null;
+}
+
+export async function detectGroup({ apiKey, models, blob, groups, onNote }) {
+  const { model, value } = await withModels(models, (m) => generate({
+    apiKey, model: m, blob, prompt: groupPrompt(groups), schema: GROUP_SCHEMA, onNote,
+  }), onNote);
+  return {
+    model,
+    group: matchGroup(value.group, groups),
+    raw: String(value.group || ''),
+    confidence: Number(value.confidence) || 0,
+    readable: value.readable !== false,
+    issue: String(value.issue || ''),
+  };
+}
+
+/* ---------- step 2: read the hand-written changes ---------- */
+
+const PAGE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    readable: { type: 'BOOLEAN' },
+    issue: { type: 'STRING' },
+    changes: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          code: { type: 'STRING' },
+          min: { type: 'NUMBER', nullable: true },
+          max: { type: 'NUMBER', nullable: true },
+          confidence: { type: 'NUMBER' },
+          note: { type: 'STRING' },
+        },
+        required: ['code', 'confidence'],
+      },
+    },
+  },
+  required: ['readable', 'changes'],
+};
+
+export function buildPrompt(branch, group, rows) {
+  const suffix = branch === 'HO' ? '' : ` ${branch}`;
+  const list = rows.map((r) => `${r.code} | ${r.desc} | Min=${r.min} | Max=${r.max}`).join('\n');
+  return `You are reading a photo of a printed stock report page for the group "${group}". Columns: Product Code, Description, Unit, Issue, Stock, "Min${suffix}", "Max${suffix}", STDPKG.
+A person has changed some Min or Max numbers by hand with a ball pen: a printed number crossed out and a new number written, or a new number written next to or over it.
+
+Report ONLY the rows where hand-written ink changed the Min or Max value. Ignore printed numbers that were not touched, ticks, circles, underlines and other marks.
+Set readable=false (and say why in issue) if the photo is too blurry, dark, cut off or tilted to read the rows reliably.
+For each changed row put in "changes":
+- code: the exact Product Code copied from the list below (match the printed code on that row to this list).
+- min: the final hand-written Min value, or null if Min was not changed.
+- max: the final hand-written Max value, or null if Max was not changed.
+- confidence: 0 to 1. Be strict: use less than 0.9 if any digit is unclear, the ink is smudged, the row alignment is uncertain, or you are not sure which column the number belongs to. Use 0.97 or more only when you are certain.
+- note: a few words about anything doubtful, otherwise an empty string.
+
+Valid products for this group (code | description | printed Min | printed Max):
+${list}`;
+}
+
+/** Reads one page. `models` is the fallback chain; pass a single-item array to force one model. */
+export async function readPage({ apiKey, models, blob, branch, group, rows, onNote }) {
+  const { model, value } = await withModels(models, (m) => generate({
+    apiKey, model: m, blob, prompt: buildPrompt(branch, group, rows), schema: PAGE_SCHEMA, onNote,
+  }), onNote);
+  return {
+    model,
+    readable: value.readable !== false,
+    issue: String(value.issue || ''),
+    items: Array.isArray(value.changes) ? value.changes : [],
+  };
+}
+
+/* ---------- turning raw results into proposals ---------- */
 
 const isQty = (v) => v === null || v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 
 /**
- * Turns raw results from every photo into one proposal per product.
+ * `entries` is [{ image, items }] for the photos of ONE group; `rows` are that group's rows.
  * `auto` proposals are certain enough to apply straight away; everything else needs a human look.
  */
-export function classify(perImage, rows, threshold) {
+export function classify(entries, rows, threshold) {
   const byCode = new Map(rows.map((r, i) => [norm(r.code), i]));
   const proposals = new Map();
   const unmatched = [];
-  perImage.forEach((items, image) => {
+  for (const { image, items } of entries) {
     for (const item of items) {
       const index = byCode.get(norm(item.code || ''));
       const confidence = Math.max(0, Math.min(1, Number(item.confidence) || 0));
@@ -129,7 +236,7 @@ export function classify(perImage, rows, threshold) {
         continue;
       }
       const prior = proposals.get(index);
-      const entry = { index, min: item.min ?? null, max: item.max ?? null, confidence, note: item.note || '', image, flags: [] };
+      const entry = { index, row: rows[index], min: item.min ?? null, max: item.max ?? null, confidence, note: item.note || '', image, flags: [] };
       if (prior) {
         const same = prior.min === entry.min && prior.max === entry.max;
         const best = entry.confidence > prior.confidence ? entry : prior;
@@ -139,11 +246,11 @@ export function classify(perImage, rows, threshold) {
         proposals.set(index, entry);
       }
     }
-  });
+  }
   const auto = [];
   const review = [];
   for (const p of proposals.values()) {
-    const row = rows[p.index];
+    const row = p.row;
     const newMin = p.min === null ? row.min : p.min;
     const newMax = p.max === null ? row.max : p.max;
     if (newMin === row.min && newMax === row.max) continue;
@@ -157,4 +264,15 @@ export function classify(perImage, rows, threshold) {
     (flags.length ? review : auto).push(out);
   }
   return { auto, review, unmatched };
+}
+
+/** A proposal that is only doubtful because of its confidence number can be settled by a second opinion. */
+export const needsSecondOpinion = (p) => p.flags.length > 0 && p.flags.every((f) => /^Confidence \d+%$/.test(f));
+
+export function agrees(p, items) {
+  const other = items.find((i) => norm(i.code || '') === norm(p.row.code));
+  if (!other) return false;
+  const min = other.min ?? null;
+  const max = other.max ?? null;
+  return min === p.min && max === p.max && (Number(other.confidence) || 0) >= 0.8;
 }

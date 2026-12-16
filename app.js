@@ -5,7 +5,7 @@ import {
   state, bus, setValues, putGroup, editedIn, deleteDate, deleteAll, groupsOf, changedCount, getSettings, setSettings,
 } from './store.js';
 import { status, flush, testConnection, lastSyncError, pendingCount } from './sync.js';
-import { listModels } from './gemini.js';
+import { listModels, pickModels } from './gemini.js';
 import { initScan } from './scan.js';
 
 const XLSX = window.XLSX;
@@ -299,10 +299,13 @@ $('syncPill').addEventListener('click', async () => {
   toast(err ? `Sync failed: ${err}` : 'Backed up to Google Sheet', Boolean(err));
 });
 
-const settingsFields = { setKey: 'geminiKey', setModel: 'model', setUrl: 'sheetUrl', setToken: 'sheetToken' };
+const settingsFields = {
+  setKey: 'geminiKey', setModel: 'model', setModel2: 'modelSecondary', setModel3: 'modelBackup', setUrl: 'sheetUrl', setToken: 'sheetToken',
+};
 $('settingsBtn').addEventListener('click', () => {
   const s = getSettings();
   for (const [id, key] of Object.entries(settingsFields)) $(id).value = s[key];
+  $('setCross').checked = Boolean(s.crossCheck);
   $('setThreshold').value = String(s.threshold);
   if (![...$('setThreshold').options].some((o) => o.value === String(s.threshold))) $('setThreshold').value = '0.95';
   $('modelMsg').textContent = '';
@@ -313,6 +316,9 @@ function saveSettings() {
   setSettings({
     geminiKey: $('setKey').value.trim(),
     model: $('setModel').value.trim() || 'gemini-2.5-flash',
+    modelSecondary: $('setModel2').value.trim(),
+    modelBackup: $('setModel3').value.trim(),
+    crossCheck: $('setCross').checked,
     threshold: Number($('setThreshold').value),
     sheetUrl: $('setUrl').value.trim(),
     sheetToken: $('setToken').value.trim(),
@@ -328,6 +334,19 @@ $('listModels').addEventListener('click', async () => {
     const names = await listModels(key);
     $('models').innerHTML = names.map((n) => `<option value="${esc(n)}">`).join('');
     $('modelMsg').textContent = `${names.length} models found. Click the Model box to choose.`;
+  } catch (error) {
+    $('modelMsg').textContent = `Key problem: ${error.message}`;
+  }
+});
+$('autoModels').addEventListener('click', async () => {
+  const key = $('setKey').value.trim();
+  if (!key) { $('modelMsg').textContent = 'Paste the API key first.'; return; }
+  $('modelMsg').textContent = 'Checking…';
+  try {
+    const picked = pickModels(await listModels(key));
+    if (!picked.length) { $('modelMsg').textContent = 'No usable models found for this key.'; return; }
+    [$('setModel').value, $('setModel2').value, $('setModel3').value] = [picked[0] || '', picked[1] || '', picked[2] || ''];
+    $('modelMsg').textContent = `Picked: ${picked.join(', ')}. Change them if you like.`;
   } catch (error) {
     $('modelMsg').textContent = `Key problem: ${error.message}`;
   }
@@ -354,7 +373,7 @@ initScan({
   toast,
   gotoData: (b, group) => {
     branch = b;
-    flashCodes = new Set(state.rows[b].filter((r) => r.group === group && isChanged(r) && r.source === 'scan' && r.changedOn === todayKey()).map((r) => r.code));
+    flashCodes = new Set(state.rows[b].filter((r) => (!group || r.group === group) && isChanged(r) && r.source === 'scan' && r.changedOn === todayKey()).map((r) => r.code));
     fillGroups(group);
     $('onlyChanged').checked = true;
     showView('data');
